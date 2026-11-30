@@ -66,11 +66,16 @@ typedef struct {
     guint      idle_reload_id;    /* one-shot post-show reload (kept off the hot path), 0 if none */
     int        saved_group;       /* XKB layout group active before we forced US on show (-1 = none) */
     gboolean   shift_held;        /* event-driven latch: a physical Shift key is currently down */
+    guint      alt_poll_id;       /* while shown: dismiss once physical Alt is up */
+    gboolean   grab_ok;           /* last keyboard grab succeeded */
+    int        alt_polls;         /* polls since this show opened */
+    gboolean   alt_seen_down;     /* Alt was observed down at least once this show */
 } AzSwitcher;
 
 static AzSwitcher g_sw;
 
 static void commit_switcher(AzSwitcher *s);   /* fwd: used by the anti-pin Alt-state check */
+static gboolean alt_released_enough(AzSwitcher *s);
 static unsigned long active_window_xid(AzSwitcher *s);  /* fwd: used by the post-show re-anchor */
 
 /* ---- live-window refresh ------------------------------------------------ */
@@ -86,6 +91,13 @@ static void reload_windows(AzSwitcher *s) {
 static gboolean on_thumb_tick(gpointer user) {
     AzSwitcher *s = user;
     if (!s->shown) { s->thumb_id = 0; return G_SOURCE_REMOVE; }
+    /* Capture runs on the main loop and can stall inside QEMU (XComposite). Check
+     * Alt first so a release is not stuck behind a pixmap copy. */
+    if (alt_released_enough(s)) {
+        s->thumb_id = 0;
+        commit_switcher(s);
+        return G_SOURCE_REMOVE;
+    }
     az_strip_refresh_thumbnails(s->strip);
     return G_SOURCE_CONTINUE;
 }
@@ -95,6 +107,11 @@ static gboolean on_thumb_tick(gpointer user) {
 static gboolean on_list_tick(gpointer user) {
     AzSwitcher *s = user;
     if (!s->shown) { s->list_id = 0; return G_SOURCE_REMOVE; }
+    if (alt_released_enough(s)) {
+        s->list_id = 0;
+        commit_switcher(s);
+        return G_SOURCE_REMOVE;
+    }
     reload_windows(s);
     return G_SOURCE_CONTINUE;
 }
@@ -244,11 +261,16 @@ static void restore_group(AzSwitcher *s) {
 
 static void grab_seat(AzSwitcher *s) {
     GdkWindow *gw = gtk_widget_get_window(s->win);
+    s->grab_ok = FALSE;
     if (!gw) return;
     GdkDisplay *dpy = gtk_widget_get_display(s->win);
     GdkSeat *seat = gdk_display_get_default_seat(dpy);
-    gdk_seat_grab(seat, gw, GDK_SEAT_CAPABILITY_ALL, TRUE,
-                  NULL, NULL, NULL, NULL);
+    /* Keyboard only. Grabbing the pointer as well freezes the guest cursor inside
+     * QEMU/SPICE (qvm): the host and the guest both own the pointer, and a failed
+     * ungrab leaves the session stuck. The keyboard grab is what delivers Alt-up. */
+    GdkGrabStatus st = gdk_seat_grab(seat, gw, GDK_SEAT_CAPABILITY_KEYBOARD, TRUE,
+                                     NULL, NULL, NULL, NULL);
+    s->grab_ok = (st == GDK_GRAB_SUCCESS);
     gtk_window_present(GTK_WINDOW(s->win));
 }
 
@@ -280,13 +302,49 @@ static gboolean alt_is_down(AzSwitcher *s) {
     return (mask & Mod1Mask) != 0;  /* Mod1 == Alt on the standard X modifier map */
 }
 
-/* Idle check run once, right after the overlay is shown + grabbed: if Alt is no longer held the
- * release slipped past our grab, so commit now (the anti-pin guard -- see alt_is_down). */
-static gboolean on_check_alt_still_held(gpointer user) {
+/* Is a physical Alt key (either side) currently down? XQueryKeymap, not the modifier
+ * mask. Inside qvm the guest often keeps Mod1 set after the key-up was dropped, so
+ * alt_is_down() stays true forever and the overlay never commits. The key bitmap
+ * clears when the key itself is up. */
+static gboolean alt_physically_down(AzSwitcher *s) {
+    Display *dpy = GDK_DISPLAY_XDISPLAY(gtk_widget_get_display(s->win));
+    char keys[32];
+    XQueryKeymap(dpy, keys);
+    KeyCode al = XKeysymToKeycode(dpy, XK_Alt_L);
+    KeyCode ar = XKeysymToKeycode(dpy, XK_Alt_R);
+    gboolean l = al && (keys[al >> 3] & (1 << (al & 7)));
+    gboolean r = ar && (keys[ar >> 3] & (1 << (ar & 7)));
+    return (l || r) ? TRUE : FALSE;
+}
+
+/* True when this show should commit because Alt is no longer physically held.
+ * A single check at show time misses a release that arrives after the grab
+ * (OpenBox or QEMU ate the KeyRelease, or the grab itself failed). The poll and
+ * the thumbnail tick both call this so a stall in XComposite cannot hold the
+ * grab across a release the user already made. */
+static gboolean alt_released_enough(AzSwitcher *s) {
+    if (alt_physically_down(s)) {
+        s->alt_seen_down = TRUE;
+        return FALSE;
+    }
+    if (alt_is_down(s))
+        s->alt_seen_down = TRUE;   /* note it, but a stuck Mod1 must not pin the overlay */
+    return (s->alt_seen_down || s->alt_polls >= 4) ? TRUE : FALSE;
+}
+
+static gboolean on_alt_poll(gpointer user) {
     AzSwitcher *s = user;
-    if (s->shown && !alt_is_down(s))
+    if (!s->shown) { s->alt_poll_id = 0; return G_SOURCE_REMOVE; }
+    /* OpenBox can still own the keyboard for a few milliseconds after the binding
+     * fires. A failed grab is retried; the poll dismisses from the keymap either way. */
+    if (!s->grab_ok) grab_seat(s);
+    s->alt_polls++;
+    if (alt_released_enough(s)) {
+        s->alt_poll_id = 0;          /* this callback returns REMOVE; hide must not double-free */
         commit_switcher(s);
-    return G_SOURCE_REMOVE;
+        return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
 }
 
 /* Raise + activate a window with a proper _NET_ACTIVE_WINDOW client message so the WM
@@ -346,8 +404,11 @@ static void hide_switcher(AzSwitcher *s) {
     if (s->thumb_id)       { g_source_remove(s->thumb_id);       s->thumb_id = 0; }
     if (s->list_id)        { g_source_remove(s->list_id);        s->list_id = 0; }
     if (s->idle_reload_id) { g_source_remove(s->idle_reload_id); s->idle_reload_id = 0; }
-    restore_group(s);      /* give back the layout group (Hebrew) the user had before we pinned US */
+    if (s->alt_poll_id)    { g_source_remove(s->alt_poll_id);    s->alt_poll_id = 0; }
+    /* Drop the grab before XkbLockGroup/XSync. A stall there used to run while
+     * the keyboard was still grabbed, so the overlay could not be dismissed. */
     ungrab_seat(s);
+    restore_group(s);      /* give back the layout group (Hebrew) the user had before we pinned US */
     move_window(s, gdk_screen_width() + OFFSCREEN_MARGIN,
                    gdk_screen_height() + OFFSCREEN_MARGIN);
     gdk_display_flush(gtk_widget_get_display(s->win));
@@ -363,7 +424,12 @@ static void hide_switcher(AzSwitcher *s) {
  * closes the stale-commit race while keeping the instant paint (the idle stays low-priority so the
  * common, non-fast-release case still paints before reloading). */
 static void commit_switcher(AzSwitcher *s) {
-    if (s->idle_reload_id) refresh_and_reanchor(s);
+    /* Release the grab BEFORE any more X work. The old path re-scanned windows
+     * (xprop + XComposite) while the keyboard was still grabbed. Inside qvm that
+     * capture can stall, and the session stays stuck until it returns. Commit the
+     * tile that is on screen. A window that closed underneath us is a trapped
+     * BadWindow in activate_window. */
+    if (s->idle_reload_id) { g_source_remove(s->idle_reload_id); s->idle_reload_id = 0; }
     unsigned long xid = az_strip_selected_xid(s->strip);
     hide_switcher(s);
     activate_window(s, xid);
@@ -445,13 +511,16 @@ static void show_switcher(AzSwitcher *s, int dir) {
     if (!s->thumb_id) s->thumb_id = g_timeout_add(THUMB_MS, on_thumb_tick, s);
     if (!s->list_id)  s->list_id  = g_timeout_add(LIST_MS,  on_list_tick,  s);
     /* Refresh the window set + thumbnails NOW that the overlay is visible (heavy work off the hot
-     * path; re-anchors the selection if the set changed). One-shot -- see on_idle_reload. */
+     * path; re-anchors the selection if the set changed). One-shot -- see on_idle_reload.
+     * A commit that arrives before this idle does NOT run it: the grab is dropped first
+     * (see commit_switcher). */
     if (!s->idle_reload_id) s->idle_reload_id = g_idle_add(on_idle_reload, s);
-    /* Anti-pin guard: now that our grab is live, verify Alt is still physically held. If the
-     * release slipped past during the OpenBox->daemon grab handoff, dismiss immediately so the
-     * overlay never stays pinned (see alt_is_down / on_check_alt_still_held). Deferred to an idle
-     * so the grab + first paint settle before we query. */
-    g_idle_add(on_check_alt_still_held, s);
+    /* Keep asking the server whether Alt is still down. One idle check misses a
+     * release that lands after the grab, which is the "overlay stuck" report inside
+     * qvm. The poll also retries a grab OpenBox had not released yet. */
+    s->alt_polls = 0;
+    s->alt_seen_down = FALSE;
+    if (!s->alt_poll_id) s->alt_poll_id = g_timeout_add(80, on_alt_poll, s);
 }
 
 /* Map a number-key event to a 1-based tile SLOT, or 0 if the key is not a digit. 1..9 are
@@ -581,6 +650,18 @@ static gboolean on_key_release(GtkWidget *w, GdkEventKey *ev, gpointer user) {
     return FALSE;
 }
 
+/* A click on the overlay cancels it. The seat grab is keyboard-only, so a
+ * pointer event still reaches the window. That is the escape when QEMU or
+ * SPICE has stuck the Alt key bitmap and the poll cannot see a release.
+ * Cancel, do not switch: a stuck overlay should go away without changing focus. */
+static gboolean on_button_press(GtkWidget *w, GdkEventButton *ev, gpointer user) {
+    (void)w;
+    (void)ev;
+    AzSwitcher *s = user;
+    if (s->shown) hide_switcher(s);
+    return TRUE;
+}
+
 /* ---- window assembly + warmup ------------------------------------------- */
 static void build_window(AzSwitcher *s) {
     s->win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
@@ -599,8 +680,12 @@ static void build_window(AzSwitcher *s) {
 
     s->strip = az_strip_new(s->win);
 
+    /* Keyboard-only grab does not eat the pointer, so a click can dismiss a
+     * stuck overlay. The mask has to be on the window or empty areas drop it. */
+    gtk_widget_add_events(s->win, GDK_BUTTON_PRESS_MASK);
     g_signal_connect(s->win, "key-press-event", G_CALLBACK(on_key_press), s);
     g_signal_connect(s->win, "key-release-event", G_CALLBACK(on_key_release), s);
+    g_signal_connect(s->win, "button-press-event", G_CALLBACK(on_button_press), s);
 
     gtk_widget_realize(s->win);
     GdkWindow *gw = gtk_widget_get_window(s->win);
@@ -720,6 +805,12 @@ int main(int argc, char **argv) {
     warmup(s);
 
     if (pipe(sig_pipe) == 0) {
+        /* Non-blocking write end: if the main loop is stalled inside an X call the
+         * pipe can fill and a blocking write() in the signal handler deadlocks the
+         * process (the handler never returns, so the stall never ends). Drop the
+         * byte instead. The reader coalesces to the last signal anyway. */
+        int fl = fcntl(sig_pipe[1], F_GETFL, 0);
+        if (fl >= 0) fcntl(sig_pipe[1], F_SETFL, fl | O_NONBLOCK);
         GIOChannel *ch = g_io_channel_unix_new(sig_pipe[0]);
         g_io_channel_set_encoding(ch, NULL, NULL);
         g_io_channel_set_buffered(ch, FALSE);

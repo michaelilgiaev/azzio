@@ -74,8 +74,9 @@ def test_plan_has_exactly_nineteen_entries():
     #  15. ~/.local/share menu usage seed            (default menu ordering)
     #  16. /usr/share/applications/azzioinstall.desktop (menu re-open entry, system)
     #  17. ~/Desktop/azzioinstall.desktop          (double-clickable installer launcher)
-    #  18. /usr/local/bin/azzioinstall             (privileged Calamares wrapper)
-    #  19. /usr/local/bin/azzio                      (guest-side command line interface)
+    #  18. /usr/local/bin/azzioinstall             (scripted installer wrapper)
+    #  19. /usr/local/bin/azzio-live-install        (kitty: print azzioinstall options)
+    #  20. /usr/local/bin/azzio                      (guest-side command line interface)
     # (entries 3-9 are the system theme: dark is the default; `azzio theme` toggles it; entry
     # 10 is the compositor config that kills the picom fade + transparent-titlebar defaults;
     # entry 11 is the GLOBAL SCALE, PROMPT Display/scale task.)
@@ -83,7 +84,7 @@ def test_plan_has_exactly_nineteen_entries():
     # COMPILED C binary now (on_screen_display.c), built + installed by terminal_user_interface_build.build_osd()
     # like the terminal UI binary, so it is not emitted as a text file here.
     # The .bash_profile snippet is appended by emit_plan(), NOT part of PLAN.
-    assert len(desktop.PLAN) == 19
+    assert len(desktop.PLAN) == 20
 
 
 def test_plan_entries_have_the_four_declared_keys():
@@ -130,23 +131,22 @@ def test_scripts_are_exec_configs_are_conf():
 def test_install_wrapper_entry_is_root_owned_exec():
     # The privileged launcher lives in /usr/local/bin and must stay root-owned
     # (0:0) and executable; chowning it to the live user would let uid 1000 rewrite
-    # the thing that runs `sudo -E calamares`.
+    # the thing that runs the scripted installer.
     entry = next(e for e in desktop.PLAN if e["dest"] == desktop.INSTALL_WRAPPER_PATH)
     assert entry["mode"] == 0o755
     assert entry["owner"] == "root"
     assert entry["builder"] is desktop.install_wrapper_sh
 
 
-def test_install_wrapper_has_gui_cli_auto_and_help():
-    # azzioinstall is a dispatcher over three explicit modes -- GUI (Calamares), the
-    # scripted CLI installer, and the fully-unattended --instant -- plus a --help. There is NO
-    # default action: a bare invocation shows help (see below). Assert all surfaces exist.
+def test_install_wrapper_has_cli_auto_and_help():
+    # azzioinstall dispatches the scripted CLI installer and the fully-unattended
+    # --instant mode, plus --help. There is no default action: a bare invocation
+    # shows help. The live session shows that help in kitty.
     w = desktop.install_wrapper_sh()
     assert "--help" in w and "Usage: azzioinstall" in w
-    assert "--gui" in w and "--cli" in w and "--instant" in w
-    # GUI path still launches Calamares the same way.
-    assert "calamares" in w
-    # CLI path runs the scripted installer baked under /root/azzio.
+    assert "--cli" in w and "--instant" in w
+    assert "--gui" not in w
+    assert "calamares" not in w
     assert desktop.INSTALL_CLI_SCRIPT_PATH in w
 
 
@@ -156,7 +156,8 @@ def test_install_wrapper_has_no_default_action_and_shows_help_on_no_args():
     # a mode must be named explicitly (-g/-c/-a). Assert the dispatch defaults to `usage`
     # (the `*)` arm) and that the old auto-detect branch is gone.
     w = desktop.install_wrapper_sh()
-    assert "run_cli" in w and "run_gui" in w and "run_auto" in w
+    assert "run_cli" in w and "run_auto" in w
+    assert "run_gui" not in w
     # The bare-invocation dispatch prints help and exits 0 (no install).
     assert "*) usage; exit 0 ;;" in w
     # The removed behaviour: no DISPLAY/WAYLAND_DISPLAY auto-detect default.
@@ -164,12 +165,11 @@ def test_install_wrapper_has_no_default_action_and_shows_help_on_no_args():
 
 
 def test_install_wrapper_mode_flag_aliases():
-    # PROMPT.md requires short + long aliases for each mode:
-    #   -g / --gui / --graphical-user-interface
+    # Short + long aliases for each remaining mode:
     #   -c / --cli / --command-line-interface
     #   -a / --instant / --automatic
     w = desktop.install_wrapper_sh()
-    assert "-g|--gui|--graphical-user-interface) mode=gui" in w
+    assert "-g|--gui|--graphical-user-interface) mode=gui" not in w
     assert "-c|--cli|--command-line-interface) mode=cli" in w
     assert "-a|--instant|--automatic) mode=auto" in w
     # -h / --help still print help.
@@ -506,6 +506,7 @@ def test_root_owned_dests_are_wrapper_cli_menu_entry_installed_autostart_dconf_a
     root_dests = [e["dest"] for e in desktop.PLAN if e["owner"] == "root"]
     assert set(root_dests) == {
         desktop.INSTALL_WRAPPER_PATH,
+        desktop.LIVE_INSTALL_TERMINAL_PATH,
         desktop.AZZIO_BIN_PATH,
         "/usr/share/applications/azzioinstall.desktop",
         desktop.INSTALLED_AUTOSTART_STAGING_PATH,
@@ -531,9 +532,9 @@ def test_desktop_launcher_content_names_installer_and_wrapper_and_icon():
     body = desktop.desktop_installer_launcher()
     assert "[Desktop Entry]" in body
     assert "Name=Azzio Linux Installer" in body
-    # Exec names `--gui` explicitly (azzioinstall has no default action now, so a bare
-    # invocation would only print help -- the launcher must ask for the GUI installer).
-    assert f"Exec={desktop.INSTALL_WRAPPER_PATH} --gui" in body
+    # Exec opens kitty, which runs bare azzioinstall (that prints the options).
+    assert f"Exec={desktop.LIVE_INSTALL_TERMINAL_PATH}" in body
+    assert "--gui" not in body
     assert f"Icon={desktop.INSTALLER_ICON_NAME}" in body
     assert "Type=Application" in body
 
@@ -550,15 +551,15 @@ def test_installer_launchers_all_use_the_azzio_icon():
         assert "Name=Azzio Linux Installer" in body
 
 
-def test_installer_launchers_all_invoke_gui_mode():
-    # Neither .desktop launcher may rely on a default action -- azzioinstall has none now.
-    # Both the Desktop launcher and the application-menu entry must Exec `--gui` so a
-    # double-click / menu-open starts the Calamares GUI (not the help text).
+def test_installer_launchers_open_the_options_terminal():
+    # Both the Desktop launcher and the application-menu entry open the kitty
+    # script. That script runs bare azzioinstall, which prints the options.
     for body in (
         desktop.desktop_installer_launcher(),
         desktop.install_menu_desktop(),
     ):
-        assert f"Exec={desktop.INSTALL_WRAPPER_PATH} --gui" in body
+        assert f"Exec={desktop.LIVE_INSTALL_TERMINAL_PATH}" in body
+        assert "--gui" not in body
 
 
 def test_installer_icon_paths_are_standard_system_locations():
@@ -597,7 +598,7 @@ def test_emit_plan_length_is_nineteen_plus_bash_profile():
     # 19 PLAN entries + the appended .bash_profile snippet = 20. emit_plan() is the
     # single sequence compiler.py iterates. (19 = 18 + the new /etc/xdg/azzio-picom.conf
     # compositor config that disables the picom fade + transparent-titlebar defaults.)
-    assert len(desktop.emit_plan()) == 20
+    assert len(desktop.emit_plan()) == 21
 
 
 def test_emit_plan_prefix_is_plan():
@@ -624,7 +625,7 @@ def test_emit_plan_does_not_mutate_module_plan():
     before = len(desktop.PLAN)
     desktop.emit_plan()
     desktop.emit_plan()
-    assert len(desktop.PLAN) == before == 19
+    assert len(desktop.PLAN) == before == 20
 
 
 # --- xinitrc: OpenBox X11 session, no flash ---------------------------------
@@ -902,50 +903,12 @@ def test_rc_xml_menu_window_is_undecorated():
     assert "<decor>no</decor>" in out
 
 
-def test_rc_xml_opens_calamares_restored_and_centered():
-    # The Calamares installer must open RESTORED-DOWN (NOT maximized) and CENTERED every time,
-    # including on a REOPEN, so the live wallpaper stays visible around it. Every other app
-    # opens maximized (the wildcard rule); the installer opts out with <maximized>no</maximized>
-    # and a per-application <position force="yes"> that overrides Calamares' remembered geometry.
-    import xml.etree.ElementTree as ET
-
-    root = ET.fromstring(desktop.openbox_rc_xml())
-    ns = {"ob": "http://openbox.org/3.4/rc"}
-    app = None
-    for a in root.findall(".//ob:applications/ob:application", ns):
-        # Match on the CLASS field (res_class, lowercase "calamares"). name= is also present
-        # (res_name, likewise lowercase "calamares").
-        if a.get("class") == desktop.CALAMARES_WM_CLASS:
-            app = a
-            break
-    assert app is not None, "no <application class='calamares'> rule in rc.xml"
-    # Both WM_CLASS fields matched, each with its exact (lowercase) case -- OpenBox matching is
-    # case-sensitive, so a capitalised class= would not match the real res_class and the rule
-    # would silently no-op (letting the installer open maximized, the bug this guards against).
-    assert app.get("name") == desktop.CALAMARES_WM_NAME
-    assert app.get("class") == desktop.CALAMARES_WM_CLASS
-    # LOAD-BEARING for the new prompt: the installer must OPT OUT of the wildcard's
-    # <maximized>yes</maximized>, otherwise it opens full-screen (no visible background).
-    maximized = app.find("ob:maximized", ns)
-    assert maximized is not None and maximized.text == "no", \
-        "Calamares rule must set <maximized>no</maximized> (restored-down, background visible)"
-    pos = app.find("ob:position", ns)
-    assert pos is not None and pos.get("force") == "yes", "position must be force='yes'"
-    assert pos.find("ob:x", ns).text == "center"
-    assert pos.find("ob:y", ns).text == "center"
-
-
-def test_calamares_wm_class_constants_match_verified_derivation():
-    # The installer window's WM_CLASS was VERIFIED with `xprop WM_CLASS` on the running
-    # installer in the live VM -- BOTH fields are the lowercase "calamares":
-    #     WM_CLASS(STRING) = "calamares", "calamares"
-    #   res_name  = argv[0] basename = "calamares" (our wrapper runs `sudo -E calamares`)
-    #   res_class = applicationName() = "calamares" (NOT a capitalised "Calamares" -- an
-    #               earlier guess used a capital C, which made the OpenBox rule silently no-op
-    #               because matching is case-sensitive, so the installer opened maximized).
-    # Pinned so a drift is caught here, not on the guest.
-    assert desktop.CALAMARES_WM_NAME == "calamares"
-    assert desktop.CALAMARES_WM_CLASS == "calamares"
+def test_rc_xml_has_no_calamares_window_rule():
+    # The installer is a kitty window now. rc.xml must not special-case a
+    # Calamares class that no longer exists.
+    out = desktop.openbox_rc_xml()
+    assert 'class="calamares"' not in out
+    assert 'name="calamares"' not in out
 
 
 def test_rc_xml_is_wellformed_xml():
@@ -1327,12 +1290,14 @@ def test_autostart_starts_the_application_menu_daemon():
 
 
 def test_autostart_launches_the_installer_once():
-    # The Calamares installer auto-opens ONCE, a couple seconds in (Manjaro-style first-run),
-    # via the privileged wrapper -- the same wrapper the menu/Desktop launchers use. It must
-    # name `--gui` explicitly now: azzioinstall has NO default action (a bare invocation
-    # only prints help), so the first-run autostart must ask for GUI mode by name.
+    # With no instant-install hook, the live session opens kitty, which runs bare
+    # azzioinstall (that prints the options) and stays open. The instant hook, when
+    # it is executable, takes priority.
     out = desktop.openbox_autostart()
-    assert f"( sleep 2; '{desktop.INSTALL_WRAPPER_PATH}' --gui )" in out
+    assert f"if [ -x '{desktop.INSTANT_INSTALL_HOOK_PATH}' ]" in out
+    assert f"elif [ -x '{desktop.LIVE_INSTALL_TERMINAL_PATH}' ]" in out
+    assert f"( sleep 2; '{desktop.LIVE_INSTALL_TERMINAL_PATH}' )" in out
+    assert "--gui" not in out
 
 
 def test_live_autostart_shows_the_security_notice():
@@ -1350,6 +1315,7 @@ def test_installed_autostart_has_no_security_notice_or_installer():
     installed = desktop.openbox_autostart_installed()
     assert "azzio security-notice" not in installed
     assert desktop.INSTALL_WRAPPER_PATH not in installed
+    assert desktop.LIVE_INSTALL_TERMINAL_PATH not in installed
 
 
 def test_autostart_is_sh_script():
@@ -1419,11 +1385,11 @@ def test_menu_usage_seed_content_comes_from_application_menu():
 
 # --- Autostart + menu launchers open the installer via the wrapper ----------
 
-def test_menu_launcher_execs_the_wrapper():
-    # The application-menu installer entry (re-open after close) shares the same wrapper.
+def test_menu_launcher_opens_the_options_terminal():
+    # The application-menu installer entry opens the same kitty script as the Desktop launcher.
     out = desktop.install_menu_desktop()
     assert out.splitlines()[0] == "[Desktop Entry]"
-    assert "Exec=" + desktop.INSTALL_WRAPPER_PATH in out
+    assert "Exec=" + desktop.LIVE_INSTALL_TERMINAL_PATH in out
     assert "Categories=System;" in out
 
 
@@ -1441,53 +1407,26 @@ def test_install_menu_desktop_is_system_owned_conf():
 
 # --- Privileged wrapper: unset before exec ----------------------------------
 
-def test_install_wrapper_unsets_runtime_dir_before_exec():
-    # sudo -E would otherwise pass main's /run/user/1000 to root; the unset must
-    # come strictly before the exec that elevates.
+def test_install_wrapper_execs_the_cli_script():
+    # The privileged launch is the scripted installer. There is no GUI binary.
     out = desktop.install_wrapper_sh()
-    unset_idx = out.index("unset XDG_RUNTIME_DIR")
-    exec_idx = out.index("exec sudo -E env QT_SCALE_FACTOR=1 calamares")
-    assert unset_idx < exec_idx
+    assert f"bash '{desktop.INSTALL_CLI_SCRIPT_PATH}'" in out
+    assert "calamares" not in out
+    assert "QT_SCALE_FACTOR" not in out
 
 
-def test_install_wrapper_exec_line_present():
-    # The exact privileged launch: sudo -E (preserve X env) with QT_SCALE_FACTOR=1
-    # re-set across the sudo boundary (see the scale test below). NO `-c /etc/calamares`:
-    # that overrides the app-data dir and makes Calamares look for qml/ under
-    # /etc/calamares (absent) -> fatal startup error. Calamares reads
-    # /etc/calamares/settings.conf and branding by default without it.
-    assert "exec sudo -E env QT_SCALE_FACTOR=1 calamares\n" in desktop.install_wrapper_sh()
-
-
-def test_install_wrapper_pins_qt_scale_factor_one():
-    # The installer scale fix: Calamares (Qt) inherits BOTH the session's high Xft.dpi
-    # (=96*scale) AND QT_SCALE_FACTOR=<scale>, so it double-scaled (~1.82x at 1.35) and
-    # came up nearly full-screen. The wrapper pins QT_SCALE_FACTOR=1 so it scales by the
-    # DPI channel alone (like every other app). Because `sudo -E` would carry the
-    # session's value into the root process, the factor must also be re-set ACROSS the
-    # sudo boundary with `env QT_SCALE_FACTOR=1` on the exec line -- exporting it in the
-    # unprivileged shell alone is not enough.
-    out = desktop.install_wrapper_sh()
-    # The GUI exec is now inside run_gui(); find the calamares exec line (indented).
-    exec_line = next(ln.strip() for ln in out.splitlines()
-                     if ln.strip().startswith("exec ") and "calamares" in ln)
-    assert "env QT_SCALE_FACTOR=1 calamares" in exec_line
-    # And the session's fractional QT_SCALE_FACTOR must NOT survive to the exec: no
-    # `QT_SCALE_FACTOR=<fraction>` is passed through (only the pinned integer 1).
-    assert "QT_SCALE_FACTOR=1.35" not in out
-
-
-def test_install_wrapper_does_not_override_appdata_dir():
-    # Regression: `-c /etc/calamares` is a testing-only app-data override that
-    # broke QML resolution (no /etc/calamares/qml) and crashed the installer.
-    # Check the actual command line (the `exec` line), not the explanatory
-    # comments, which mention the flag on purpose.
-    exec_line = next(
-        ln.strip() for ln in desktop.install_wrapper_sh().splitlines()
-        if ln.strip().startswith("exec ") and "calamares" in ln
-    )
-    assert "-c" not in exec_line
-    assert exec_line == "exec sudo -E env QT_SCALE_FACTOR=1 calamares"
+def test_live_install_terminal_runs_bare_azzioinstall_in_kitty():
+    # The live session opens kitty, prints azzioinstall's existing help, and
+    # leaves an interactive shell so the operator can type a command.
+    out = desktop.live_install_terminal_sh()
+    assert out.startswith("#!/bin/sh\n")
+    assert "exec kitty --title 'Azzio Install'" in out
+    assert "azzioinstall;" in out
+    assert "exec bash" in out
+    entry = next(e for e in desktop.PLAN if e["dest"] == desktop.LIVE_INSTALL_TERMINAL_PATH)
+    assert entry["builder"] is desktop.live_install_terminal_sh
+    assert entry["mode"] == 0o755
+    assert entry["owner"] == "root"
 
 
 def test_install_wrapper_is_sh_script():
@@ -1497,7 +1436,7 @@ def test_install_wrapper_is_sh_script():
 # --- azzio --sshd-hypervisor guest command line interface (now pure Python) -------------------
 # The `azzio` guest command line interface is a single Python module (libraries/packages/azzio);
 # desktop.azzio_command_line_interface() ships it to /usr/local/bin/azzio with the country table
-# re-injected from packages/calamares/locale. These tests assert on that emitted Python.
+# re-injected from install_locale. These tests assert on that emitted Python.
 
 def test_azzio_cli_is_a_python_program():
     # It is Python now (no shell), so it must carry the python shebang and NOT be a
@@ -1818,10 +1757,10 @@ def test_language_resolve_passes_server_flag_through(monkeypatch):
 
 
 def test_azzio_resolve_embeds_country_table_from_locale():
-    # The country->layout table is the single source of truth in packages/calamares/locale;
+    # The country->layout table is the single source of truth in install_locale;
     # the emitted command line interface's COUNTRY_TABLE must equal exactly that data. Build the emitted
     # module and compare its table to locale.RESOLVER_COUNTRY_TABLE.
-    from packages.calamares import locale
+    import install_locale as locale
     azcli = _load_azzio_command_line_interface()
 
     expected = {cc: (loc, lay, km, 1 if en else 0)
@@ -1842,7 +1781,7 @@ def test_azzio_cli_is_valid_python_and_in_sync():
     # Python, and importing/executing it must reproduce the in-sync COUNTRY_TABLE.
     import ast
 
-    from packages.calamares import locale
+    import install_locale as locale
 
     out = desktop.azzio_command_line_interface()
     # No f-string/template artefacts leaked from the injection.

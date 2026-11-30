@@ -48,8 +48,8 @@ def pytest_collection_modifyitems(config, items):
     - `network`: OFFLINE (default) skips it -- those tests reach a real host and a plain run must
       stay green with no connectivity and NEVER hang on a DNS lookup. ONLINE runs them. (The
       network tests ALSO keep their own inline reachability probe as a second layer of defence.)
-    - `root`: USER (default) skips it. ROOT selects it -- the two calamares btrfs loop-mount tests
-      then run IF the process is actually UID 0, else self-skip via their own `os.geteuid()` guard.
+    - `root`: USER (default) skips it. ROOT selects it. Those tests then run IF the process is
+      actually UID 0, else self-skip via their own `os.geteuid()` guard.
     """
     marks = []
     if _testmodes.is_offline():

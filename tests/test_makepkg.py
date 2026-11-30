@@ -55,12 +55,10 @@ def _agent_line(conf: str, proto: str) -> str:
     return next(l for l in conf.splitlines() if f"{proto}::" in l)
 
 
-def test_produced_names_default_tier_builds_calamares_and_librewolf():
-    # Arch dropped calamares from extra/, so the default tier must build it too
-    # (it can no longer be pacman-downloaded). file_manager is ALSO built here: it is Azzio's own
-    # file manager, built from the vendored source and dropped into the offline repo (it replaces
-    # stock thunar via provides/conflicts/replaces). All three are produced by makepkg.
-    assert makepkg.produced_names(full_compile=False) == ("calamares", "librewolf", "file_manager")
+def test_produced_names_default_tier_builds_librewolf_and_file_manager():
+    # librewolf and file_manager are Azzio's own packages. Both are produced by
+    # makepkg in every tier; --full-compile only changes the librewolf recipe.
+    assert makepkg.produced_names(full_compile=False) == ("librewolf", "file_manager")
 
 
 def test_produced_names_is_tier_independent():
@@ -377,18 +375,17 @@ def test_current_fingerprints_fold_in_source_tree(tmp_path, monkeypatch):
 
 
 def test_current_fingerprints_unaffected_for_treeless_recipe(tmp_path, monkeypatch):
-    # A recipe with NO source tree (calamares) must be identical whether or not the
+    # A recipe with NO source tree (librewolf) must be identical whether or not the
     # source-tree map is consulted -- the tree hash only applies where a tree exists.
     monkeypatch.setattr(
         makepkg.pkgbuild_cfg, "recipe_source_trees", lambda: {}
     )
     fps = makepkg._current_recipe_fingerprints(full_compile=False)
-    # calamares is text-only; its fingerprint equals the pure recipe-text hash.
     text_only = {
         dirname: makepkg._recipe_fingerprint(files)
         for dirname, files in makepkg.pkgbuild_cfg.recipe_dirs(False)
     }
-    assert fps["calamares"] == text_only["calamares"]
+    assert fps["librewolf"] == text_only["librewolf"]
 
 
 def test_fingerprint_sidecar_round_trips(tmp_path):
@@ -434,7 +431,7 @@ def test_repo_is_current_false_when_one_fingerprint_stale(tmp_path):
     for name, fp in fps.items():
         (tmp_path / f"{name}-1-1-x86_64.pkg.tar.zst").write_text("")
         makepkg._write_recipe_fingerprint(tmp_path, name, fp)
-    makepkg._write_recipe_fingerprint(tmp_path, "calamares", "changed")
+    makepkg._write_recipe_fingerprint(tmp_path, "librewolf", "changed")
     assert makepkg._repo_is_current(tmp_path, full_compile=False, fp_dir=tmp_path) is False
 
 
@@ -571,8 +568,8 @@ def test_offline_default_changed_recipe_raises(monkeypatch, tmp_path):
     monkeypatch.setattr(makepkg.paths, "PKG_FINGERPRINTS", tmp_path)
     monkeypatch.setattr(makepkg.paths, "is_root", lambda: False)
     _stage_current_own_packages(tmp_path)
-    # Break just calamares' fingerprint to simulate its recipe changing.
-    makepkg._write_recipe_fingerprint(tmp_path, "calamares", "stale_recipe_hash")
+    # Break just librewolf's fingerprint to simulate its recipe changing.
+    makepkg._write_recipe_fingerprint(tmp_path, "librewolf", "stale_recipe_hash")
     monkeypatch.setattr(makepkg, "_makepkg_one",
                         lambda *a, **k: pytest.fail("must rebuild after a recipe change"))
     with pytest.raises(makepkg.MakepkgError):
@@ -625,9 +622,9 @@ def test_offline_full_recompiles_and_preserves_scratch(monkeypatch, tmp_path):
     # scratch (and its fetched source tree) must survive the recompile.
     assert (scratch / "librewolf" / ".build" / "sentinel").exists()
     # A recompile RE-STAMPS the recipe fingerprints (in the dedicated dir, full tier)
-    # so the next run can detect a recipe change. calamares is one of the own packages.
-    assert makepkg._read_recipe_fingerprint(fps, "calamares") == \
-        makepkg._current_recipe_fingerprints(full_compile=True)["calamares"]
+    # so the next run can detect a recipe change. librewolf is one of the own packages.
+    assert makepkg._read_recipe_fingerprint(fps, "librewolf") == \
+        makepkg._current_recipe_fingerprints(full_compile=True)["librewolf"]
 
 
 # --- _harden_dlagents: retry/stall-recovery flags on network curl agents -----

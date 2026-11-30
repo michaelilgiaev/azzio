@@ -26,8 +26,8 @@ config), instead of trying to re-enumerate every root-owned artifact by hand.
 from __future__ import annotations
 
 import installer_identity
-from packages.calamares import calamares_shellprocess as _csp
-from packages.calamares.locale import _detect_and_apply_locale_block
+import install_target
+from install_locale import _detect_and_apply_locale_block
 
 
 # Paths excluded from the live-rootfs -> target rsync. The kernel/virtual filesystems
@@ -414,7 +414,7 @@ touch /var/log/.locale_set
 #   B. replaces the ARCHISO preset (PRESETS=('archiso') + the archiso.conf HOOKS drop-in) with
 #      the STOCK `linux` preset and drops archiso.conf, so `mkinitcpio -P` below builds a
 #      disk-bootable image against the installed /etc/mkinitcpio.conf.
-{_csp._mkinitcpio_reset_command()}
+{install_target.mkinitcpio_reset_command()}
 
 # Regenerate the initramfs for the INSTALLED system (now against the stock preset + the
 # installed /etc/mkinitcpio.conf, so it boots from the real disk).
@@ -494,7 +494,7 @@ pacman -Sy
 az_login="$(cat /etc/install_info/username 2>/dev/null)"
 az_login="${{az_login:-main}}"
 mkdir -p "/home/$az_login/.config/openbox" /etc/skel/.config/openbox
-{_csp.installer_cleanup_command("/home/$az_login")}
+{install_target.installer_cleanup_command("/home/$az_login")}
 
 echo -e "\\e[94mazzio disk installation complete, you can reboot now.\\e[0m"
 """

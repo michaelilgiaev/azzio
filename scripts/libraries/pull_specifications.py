@@ -50,7 +50,7 @@ LIBRARIES_DIR = os.path.join(REPO_ROOT, "libraries")
 PROFILE_PY = os.path.join(LIBRARIES_DIR, "profile.py")
 PACMAN_PY = os.path.join(LIBRARIES_DIR, "pacman.py")
 INSTALLER_PY = os.path.join(LIBRARIES_DIR, "installer.py")
-LOCALE_PY = os.path.join(LIBRARIES_DIR, "packages", "calamares", "locale.py")
+LOCALE_PY = os.path.join(LIBRARIES_DIR, "install_locale.py")
 
 
 def _read(path):

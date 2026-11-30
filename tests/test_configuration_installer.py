@@ -127,47 +127,43 @@ def test_chroot_setup_has_no_leftover_double_braces():
     assert "}}" not in s
 
 
-# --- PARITY: the CLI chroot reuses Calamares' shared post-clone fixups -------
+# --- PARITY: the CLI chroot embeds the shared post-clone fixups ---------------
 #
-# The whole point of the unification: the CLI install must not RE-DERIVE the
-# post-clone fixups (mkinitcpio reset, installer-state cleanup) -- it must EMBED
-# the exact commands Calamares' shellprocess emits, by calling the SAME shared
-# producer functions. These tests fail if either path grows its own private copy,
-# so a future edit to the shared function changes BOTH paths and cannot silently
-# diverge them. That is the regression the handoff demanded a test for.
+# The CLI install must not re-derive the post-clone fixups (mkinitcpio reset,
+# installer-state cleanup). It embeds the exact command blocks from
+# install_target, so a future edit changes the installed system and the CLI
+# together.
 
 def test_chroot_setup_embeds_shared_mkinitcpio_reset_verbatim():
-    from packages.calamares import calamares_shellprocess as csp
+    import install_target
     s = installer.chroot_setup_sh()
-    # The CLI chroot must contain the EXACT command block the shared function returns.
-    assert csp._mkinitcpio_reset_command() in s, \
-        "CLI chroot must embed the shared _csp._mkinitcpio_reset_command() verbatim"
+    assert install_target.mkinitcpio_reset_command() in s, \
+        "CLI chroot must embed mkinitcpio_reset_command() verbatim"
 
 
 def test_chroot_setup_embeds_shared_installer_cleanup_for_renamed_home():
-    from packages.calamares import calamares_shellprocess as csp
+    import install_target
     s = installer.chroot_setup_sh()
     # The CLI renames `main` to $az_login and moves the home first, so it must call
     # the shared cleanup with the CHOSEN login's home (not a hardcoded /home/main).
-    assert csp.installer_cleanup_command("/home/$az_login") in s, \
-        "CLI chroot must embed the shared installer_cleanup_command for /home/$az_login"
+    assert install_target.installer_cleanup_command("/home/$az_login") in s, \
+        "CLI chroot must embed installer_cleanup_command for /home/$az_login"
 
 
-def test_calamares_and_cli_cleanup_come_from_the_same_function():
-    # PARITY PROOF: Calamares' own cleanup and the CLI's cleanup are the SAME function
-    # with different home args. Assert Calamares' literal-home variant equals the shared
-    # producer applied to /home/main, so the two call sites cannot drift.
-    from packages.calamares import calamares_shellprocess as csp
-    assert csp._installer_cleanup_command() == csp.installer_cleanup_command("/home/main")
+def test_installer_cleanup_of_main_matches_the_shared_function():
+    # The cleanup of the live account is the same function the CLI embeds, with
+    # the home path filled in. Both install modes call this one producer.
+    import install_target
+    assert "/home/main" in install_target.installer_cleanup_command("/home/main")
+    assert install_target.LIVE_INSTALL_TERMINAL in install_target.installer_cleanup_command("/home/main")
 
 
-# --- chroot: the two archiso-clone fixups the CLI install shares with Calamares ----
+# --- chroot: the two archiso-clone fixups ------------------------------------
 #
-# Because the CLI installer now CLONES the live archiso rootfs verbatim (like Calamares
-# unpackfs), it inherits the SAME two live-only artifacts Calamares' shellprocess must undo,
-# and the CLI chroot must undo them too or the installed system is (1) UNBOOTABLE (archiso
-# mkinitcpio preset + empty /boot) and (2) re-launches the disk-erasing installer at every
-# login (live OpenBox autostart). We reuse the Calamares single-source-of-truth constants.
+# The CLI installer clones the live archiso rootfs, so it inherits two live-only
+# artifacts it must undo or the installed system is (1) unbootable (archiso
+# mkinitcpio preset + empty /boot) and (2) re-opens the install terminal at every
+# login (live OpenBox autostart).
 
 def test_chroot_setup_resets_archiso_mkinitcpio_before_building():
     # The clone carries archiso's mkinitcpio state: /etc/mkinitcpio.d/linux.preset =
@@ -176,7 +172,6 @@ def test_chroot_setup_resets_archiso_mkinitcpio_before_building():
     # -P` on that state fails ("/boot/vmlinuz-linux must be readable") or builds an unbootable
     # archiso-hooked image. The chroot must, BEFORE mkinitcpio -P: reinstate the kernel from the
     # modules tree, install the STOCK linux preset, and drop archiso.conf.
-    from packages.calamares import calamares_shellprocess as csp
     s = installer.chroot_setup_sh()
     # Kernel reinstated from the modules tree to /boot/vmlinuz-linux.
     assert "/usr/lib/modules" in s
@@ -195,18 +190,16 @@ def test_chroot_setup_resets_archiso_mkinitcpio_before_building():
 
 
 def test_chroot_setup_strips_live_only_installer_autostart():
-    # The clone inherits the LIVE OpenBox autostart, whose live-only lines (a) re-launch the
-    # Calamares installer at every login and (b) force a fixed us,il keyboard. Calamares
-    # overwrites the autostart with the "installed" variant staged on the ISO and deletes the
-    # installer launchers/wrapper; the CLI chroot must do the SAME. Reuse the staged-path and
-    # installer-path constants so the two paths never drift.
-    from packages.calamares import calamares_shellprocess as csp
+    # The clone inherits the LIVE OpenBox autostart, which re-opens the install
+    # terminal at every login and forces a fixed us,il keyboard. The chroot
+    # overwrites that autostart with the installed variant and deletes the
+    # installer launchers, the wrapper, and the live kitty launcher.
+    import install_target
     s = installer.chroot_setup_sh()
-    # The staged "installed" autostart is copied over the inherited live one.
-    assert csp.INSTALLED_AUTOSTART_SRC in s
-    # The installer wrapper + menu entry are removed so the installed system never re-opens it.
-    assert csp.INSTALLER_WRAPPER in s          # /usr/local/bin/azzioinstall removed
-    assert csp.INSTALLER_MENU_DESKTOP in s     # menu launcher removed
+    assert install_target.INSTALLED_AUTOSTART_SRC in s
+    assert install_target.INSTALLER_WRAPPER in s
+    assert install_target.INSTALLER_MENU_DESKTOP in s
+    assert install_target.LIVE_INSTALL_TERMINAL in s
 
 
 def test_chroot_setup_autostart_fixup_targets_the_renamed_home():

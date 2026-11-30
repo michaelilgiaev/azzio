@@ -78,8 +78,9 @@ def test_every_packages_subdirectory_is_a_regular_package():
             f"packages/{child.name}/ must have an __init__.py (every packages subdirectory "
             "is a regular package)"
         )
-    # The critically-modified calamares install config is one of OUR packages.
-    assert (packages_dir / "calamares" / "__init__.py").is_file()
+    # The installer locale lives next to the other libraries, not under a package dir.
+    assert (paths.LIBDIR / "install_locale.py").is_file()
+    assert not (packages_dir / "calamares").exists()
 
 
 def test_modifications_tree_is_gone():
@@ -114,9 +115,6 @@ def test_the_merges_live_inside_their_target_package():
     assert templates.__file__.endswith("libraries/packages/file_manager/templates.py")
     assert scale.__file__.endswith("libraries/packages/openbox/scale.py")
     assert timedate.__file__.endswith("libraries/packages/librewolf/timedate.py")
-    # ckbcomp is a companion SCRIPT (copied verbatim, never imported), so it is just a file
-    # under the calamares package, not a submodule.
-    assert (paths.PACKAGESDIR / "calamares" / "ckbcomp.py").is_file()
     # ...and their old top-level homes must be gone.
     for gone in ("home_directory", "templates", "scale", "ckbcomp", "timedate"):
         assert not (paths.PACKAGESDIR / gone).exists(), (
@@ -138,11 +136,11 @@ def test_our_own_modules_are_not_stray_packages():
     assert not stray_files, f"packages/ should hold only directory modules + packages.x86_64, found: {stray_files}"
 
 
-def test_locale_lives_with_the_calamares_package():
-    # locale.py is Calamares install-time config, so it lives with the calamares package.
-    from packages.calamares import locale
+def test_locale_lives_in_libraries():
+    # The country table and the install-time locale script live in libraries/install_locale.py.
+    import install_locale as locale
 
-    assert locale.__file__.endswith("libraries/packages/calamares/locale.py")
+    assert locale.__file__.endswith("libraries/install_locale.py")
     assert callable(locale.resolver_country_table_py)
 
 

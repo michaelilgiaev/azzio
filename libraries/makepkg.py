@@ -67,7 +67,7 @@ BUILDER_USER = "azziobuilder"
 # no Arch `thunar` fetch to exclude anymore because the manifest no longer names `thunar` (the two
 # consumers that depend on `thunar` -- thunar-volman/thunar-archive-plugin -- are satisfied by our
 # provide, and conflicts/replaces keep stock thunar out).
-PRODUCED = ("calamares", "librewolf", "file_manager")
+PRODUCED = ("librewolf", "file_manager")
 
 
 def produced_names(full_compile: bool) -> tuple[str, ...]:

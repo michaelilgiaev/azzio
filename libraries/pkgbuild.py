@@ -11,15 +11,6 @@ repo. No AUR helper (yay/paru/...) is used.
 Two packages are built. Neither is in an official Arch repo, so both are built
 in EVERY tier; --full-compile only changes the recipe librewolf uses:
 
-  calamares   -- the graphical system installer (Manjaro-style). It USED to be an
-                 official Arch package (extra/calamares), but Arch DROPPED it --
-                 it is now AUR-only, and this project never builds from the AUR.
-                 So it is compiled from OUR own recipe below in BOTH tiers: a
-                 moderate C++/CMake build (minutes), with the release tarball
-                 verified by the pinned sha256 (makepkg aborts on mismatch;
-                 upstream ships no detached .sig for it). recipe_dirs() emits it
-                 unconditionally now.
-
   librewolf   -- the privacy-hardened Firefox fork. A from-source Firefox build
                  takes 1.5-3+ hours and ~16 GB RAM, so there are TWO recipes:
                    * DEFAULT tier (`compile.sh`)          -> pkgbuild_librewolf()
@@ -40,31 +31,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-# The calamares package recipe (its pinned facts, the three Azzio source patches,
-# and the PKGBUILD text) lives in its own module -- the patch-authoring is large and
-# self-contained. Re-exported here so the public surface stays flat: callers/tests use
-# pkgbuild.CALAMARES_VERSION, pkgbuild.calamares_defaults_patch(),
-# pkgbuild.pkgbuild_calamares(), etc. unchanged, and recipe_dirs() below assembles the
-# calamares recipe dir from these names.
-from pkgbuild_calamares import (  # noqa: F401  (re-exported for the public API)
-    CALAMARES_DEFAULTS_PATCH_NAME,
-    CALAMARES_FINISH_BUTTONS_PATCH_NAME,
-    CALAMARES_NETWORKCFG_STATIC_PATCH_NAME,
-    CALAMARES_NETWORKQ_PATCH_NAME,
-    CALAMARES_REGION_KEYBOARD_PATCH_NAME,
-    CALAMARES_SHA256,
-    CALAMARES_VERSION,
-    calamares_defaults_patch,
-    calamares_finish_buttons_patch,
-    calamares_networkcfg_static_patch,
-    calamares_networkq_patch,
-    calamares_region_keyboard_patch,
-    pkgbuild_calamares,
-)
-
 # ---------------------------------------------------------------------------
-# Pinned upstream facts (single source of truth). Calamares' pinned facts moved to
-# pkgbuild_calamares.py (imported above) with the rest of its recipe.
+# Pinned upstream facts (single source of truth).
 # ---------------------------------------------------------------------------
 # LibreWolf: upstream tag is "153.0.1-1"; pacman-legal pkgver is "153.0.1.1".
 LIBREWOLF_VERSION = "153.0.1-1"
@@ -498,17 +466,13 @@ package() {{
 # makepkg stage builds each and drops the result into the offline repo.
 # ---------------------------------------------------------------------------
 def recipe_dirs(full_compile: bool) -> list[tuple[str, dict[str, str]]]:
-    """Which recipes to emit. BOTH calamares and librewolf are built in EVERY
-    tier now -- neither is in an official Arch repo (librewolf never was;
-    calamares was dropped from extra/ and is AUR-only). --full-compile only
-    changes the RECIPE, not the set:
+    """Which recipes to emit. file_manager and librewolf are built in EVERY
+    tier -- neither is in an official Arch repo. --full-compile only changes
+    the librewolf RECIPE, not the set:
 
-      calamares : always compiled from source (pinned-sha256 Codeberg tarball,
-                  a moderate C++/CMake build of minutes). There is no prebuilt
-                  Arch binary to fall back to anymore, so both tiers use the
-                  same source recipe.
       librewolf : default = repackage the verified upstream binary tarball;
-                  --full-compile = compile from Firefox source (1.5-3+ hours)."""
+                  --full-compile = compile from Firefox source (1.5-3+ hours).
+      file_manager : always built from the vendored source tree."""
     # The .desktop is the ONLY companion file the package ships now. The AutoConfig
     # override (librewolf.overrides.cfg) is NOT packaged: LibreWolf reads it from the
     # user's PROFILE dir, not /opt, so it is delivered as a home file by
@@ -517,14 +481,6 @@ def recipe_dirs(full_compile: bool) -> list[tuple[str, dict[str, str]]]:
     lw_common = {
         "librewolf.desktop": librewolf_desktop(),
     }
-    calamares = ("calamares", {
-        "PKGBUILD": pkgbuild_calamares(),
-        CALAMARES_DEFAULTS_PATCH_NAME: calamares_defaults_patch(),
-        CALAMARES_REGION_KEYBOARD_PATCH_NAME: calamares_region_keyboard_patch(),
-        CALAMARES_FINISH_BUTTONS_PATCH_NAME: calamares_finish_buttons_patch(),
-        CALAMARES_NETWORKQ_PATCH_NAME: calamares_networkq_patch(),
-        CALAMARES_NETWORKCFG_STATIC_PATCH_NAME: calamares_networkcfg_static_patch(),
-    })
     # file_manager: built from the VENDORED source, in EVERY tier -- the symlink-resolve
     # behaviour is not optional and is baked into that source. PKGBUILD is the only text
     # companion; the source TREE is copied into the recipe dir separately by
@@ -539,10 +495,9 @@ def recipe_dirs(full_compile: bool) -> list[tuple[str, dict[str, str]]]:
     })
     if full_compile:
         librewolf = ("librewolf", {"PKGBUILD": pkgbuild_librewolf_src(), **lw_common})
-        return [calamares, file_manager, librewolf]
+        return [file_manager, librewolf]
     librewolf = ("librewolf", {"PKGBUILD": pkgbuild_librewolf(), **lw_common})
-    # Default tier: repackage librewolf, but calamares + file_manager are still built from source.
-    return [calamares, file_manager, librewolf]
+    return [file_manager, librewolf]
 
 
 def recipe_source_trees() -> dict[str, Path]:

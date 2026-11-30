@@ -51,8 +51,8 @@
 #   network -- a few tests reach a REAL external host (marked `network`). OFFLINE
 #              (default) SKIPS them, so a plain run never hangs on a DNS lookup.
 #              ONLINE runs them.
-#   root    -- tests that need UID 0 (marked `root`; the two calamares btrfs
-#              loop-mount desparse tests). USER (default) SKIPS them. ROOT enables
+#   root    -- tests that need UID 0 (marked `root`). USER (default) SKIPS them.
+#              ROOT enables
 #              the tier -- and because these tests do nothing useful without UID 0,
 #              a ROOT-mode `bash tests.sh` run WITHOUT sudo now STOPS and tells you
 #              to re-run under sudo, instead of quietly skipping what you enabled.
@@ -695,13 +695,8 @@ run_log_isolated() {                       # run_log_isolated <mode> <logfile> <
     # swallows copy errors (|| return 0) so a log run never aborts the suite -- left the
     # off-screen log EMPTY. Excluding the bulk gitignored dirs keeps the mirror at a few MB.
     #
-    # One consequence, by design: a handful of tests read a pinned fixture FROM cache/ (e.g.
-    # the calamares tarball the pkgbuild patch tests source). Absent from the copy, those
-    # self-skip with their own "not present under cache/ (CI checkout)" reason -- exactly the
-    # fresh-checkout path their authors already handle. They still PASS in the authoritative
-    # terminal run (which has cache/ in place), so the suite RESULT is unchanged; only the two
-    # off-screen LOGS may show those couple extra skips. That is the right trade: faithful,
-    # never-empty logs beat copying 15G of cache to keep two skip lines out of a log.
+    # cache/ is excluded so the mirror stays small. Tests that need a fixture from
+    # cache/ self-skip when it is absent. The terminal run still has cache/ in place.
     if command -v rsync >/dev/null 2>&1; then
         rsync -a --exclude venv --exclude .git --exclude logs --exclude output --exclude cache \
               "$REPODIR"/ "$dir"/ 2>/dev/null || return 0

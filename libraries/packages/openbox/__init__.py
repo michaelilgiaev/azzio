@@ -8,7 +8,7 @@ WITHOUT a display manager, Manjaro-style:
     `openbox-session`  ->  OpenBox reads rc.xml (keybinds, no decorations fuss)
     and runs ~/.config/openbox/autostart, which sets the wallpaper, starts the
     Azzio application-menu daemon, arms the Super key (via xcape), applies the
-    keyboard layouts, and opens the Calamares installer once.
+    keyboard layouts, and opens a terminal that prints the azzioinstall options.
 
 There is deliberately NO PANEL (the user's "we're not going to have a bottom panel
 anymore" decision) and NO desktop right-click menu (the OpenBox root menu was removed
@@ -23,15 +23,15 @@ iterates PLAN (below) so the mapping (path + mode) stays declarative. The /home/
 tree is chowned 1000:998 by compiler.py after emit, exactly like the fastfetch/first-boot
 payloads.
 
-Design constraints (match archiso/OpenBox/Calamares reality):
+Design constraints (match archiso/OpenBox reality):
   * No emojis, ASCII only.
   * No display manager. `openbox-session` is provided by the `openbox` package; it
     is both the window manager AND the session launcher (it sources
     ~/.config/openbox/{environment,autostart} and reads rc.xml). We ship NO menu.xml
     (the root menu is removed). See libraries/packages/packages.x86_64.
-  * Calamares MUST run privileged. The live medium has passwordless-sudo `main`
-    and passwordless root, so the launch stays `sudo -E calamares` via the tiny
-    /usr/local/bin/azzioinstall wrapper the autostart runs.
+  * The live session opens kitty, which runs bare `azzioinstall` (that prints the
+    options) and leaves a shell. Installing still goes through the privileged
+    /usr/local/bin/azzioinstall wrapper (`--cli` / `--instant`).
   * NO cyan/black flash: ~/.xinitrc sets the X root to the SAME wallpaper image the
     session will show (feh --bg-fill) BEFORE OpenBox starts, and the autostart's own
     `feh --bg-fill` repaints the identical pixels -- so the first and only paint is
@@ -41,7 +41,7 @@ Design constraints (match archiso/OpenBox/Calamares reality):
     menu launcher (Super still works as a normal modifier for every other bind).
   * The two azzio wallpapers ("years"/"decades") are shipped under
     /usr/share/wallpapers as plain images; "years" is the default feh paints. Baked
-    into /etc/skel too so a Calamares-created user inherits the same session.
+    into /etc/skel too so an installed user inherits the same session.
   * startx-from-tty replaces graphical.target: _link_services needs no
     display-manager .wants symlink or graphical.target (see compiler.py STEPS_NOTE).
 """
@@ -112,12 +112,12 @@ def wallpaper_metadata_json(wp_id: str) -> str:
 # a menu launcher.
 INSTALL_WRAPPER_PATH = "/usr/local/bin/azzioinstall"
 
-# The "instant" ISO auto-install hook. The live autostart normally opens the Calamares GUI
-# (azzioinstall --gui); the instant variant instead auto-runs the UNATTENDED installer
-# (azzioinstall --instant <sub-flags>) the moment the session comes up. Rather than emit a
-# different autostart per variant, the autostart is variant-agnostic and consults THIS
-# executable hook at runtime: if it exists and is executable, the autostart runs it (instead
-# of the GUI); if it is absent, the GUI installer opens as before. The hook is a tiny shell
+# The "instant" ISO auto-install hook. The live autostart normally opens kitty and
+# prints `azzioinstall`'s options; the instant variant instead auto-runs the UNATTENDED
+# installer (azzioinstall --instant <sub-flags>) the moment the session comes up. Rather
+# than emit a different autostart per variant, the autostart is variant-agnostic and
+# consults THIS executable hook at runtime: if it exists and is executable, the autostart
+# runs it; if it is absent, kitty opens and prints the options. The hook is a tiny shell
 # script that `exec`s azzioinstall with the operator's chosen `--instant` sub-flags ALREADY
 # baked in and SHELL-QUOTED (the compiler owns the quoting via shlex.quote, so a value with
 # spaces -- a password like "correct horse" -- survives intact; letting the autostart re-split
@@ -132,25 +132,13 @@ INSTANT_INSTALL_HOOK_PATH = "/usr/local/share/azzio/instant-install.sh"
 # offline repo it pacstraps from. `azzioinstall --cli` execs it via sudo. It is the SAME
 # partition/pacstrap/chroot-setup pipeline as the first-boot installer, authored in
 # libraries/installer.installer_sh, so a headless SSH install produces the same system a
-# GUI Calamares install would.
+# a `--cli` / `--instant` install would.
 INSTALL_CLI_SCRIPT_PATH = "/root/azzio/azzioinstall-cli.sh"
 
-# The Calamares installer window's WM_CLASS. VERIFIED with `xprop WM_CLASS` on the running
-# installer in the live VM: BOTH fields are the lowercase "calamares" --
-#     WM_CLASS(STRING) = "calamares", "calamares"
-#   * res_NAME  = argv[0] basename = "calamares" (our launcher runs `exec sudo -E calamares`).
-#   * res_CLASS = "calamares" too. (Calamares sets applicationName to "calamares" here, NOT a
-#                 capitalised "Calamares" -- an earlier guess used a capital C and was wrong.)
-# OpenBox's <application> matching is CASE-SENSITIVE: name= matches res_name and class= matches
-# res_class, so the rule MUST use the exact case of each field. A capital class="Calamares" does
-# NOT match the real lowercase res_class, so that rule SILENTLY NO-OPS -- which is exactly why
-# the installer was still opening MAXIMIZED (it fell through to the wildcard `<maximized>yes`
-# rule) instead of restored-down. Both fields are lowercase, matched precisely below, so the
-# installer opens RESTORED-DOWN and CENTERED every time (see the <applications> block):
-# Calamares remembers its last window geometry, so on a REOPEN it would otherwise come up
-# maximized/wherever it last sat rather than a centered, restored window.
-CALAMARES_WM_NAME = "calamares"   # res_name  (argv[0] basename, lowercase)
-CALAMARES_WM_CLASS = "calamares"  # res_class (applicationName, lowercase -- VERIFIED via xprop)
+# Live session: open kitty and print `azzioinstall` (no arguments prints the modes).
+# The shell stays open so the operator can run one of those commands. archiso
+# normalizes overlay modes, so this path is also pinned in profile.FILE_PERMISSIONS.
+LIVE_INSTALL_TERMINAL_PATH = "/usr/local/bin/azzio-live-install"
 
 # --- Default window geometry (open MAXIMIZED, restore to a wide rectangle) --------------
 # The user wants every app to OPEN maximized (not as a small box) and, when "restored down",
@@ -1247,30 +1235,6 @@ def openbox_rc_xml() -> str:
     <application name="*azzio*menu*">
       <decor>no</decor>
     </application>
-    <!-- The Calamares installer: open RESTORED-DOWN (NOT maximized) and CENTERED, so the live
-         session's wallpaper stays visible around it (a deliberate hint that the live desktop can
-         still be used while the installer is up). Every OTHER app opens maximized (the wildcard
-         rule above), and the user likes that; only the installer opts out. It ALSO re-centres on
-         a REOPEN: Calamares saves its last window geometry (Qt session state), so the second
-         time it is launched it would come up wherever it last sat, ignoring branding.desc's
-         windowPlacement:center (which only steers the FIRST map); a per-app position with
-         force="yes" overrides the client's requested position on every map. Matched on BOTH
-         WM_CLASS fields with their exact (lowercase) case: res_name AND res_class are both
-         "calamares" (VERIFIED via xprop in the VM). OpenBox matching is case-sensitive, so this
-         MUST be lowercase. A capital class="Calamares" would not match the real res_class, the
-         rule would silently no-op, and the installer would fall through to the wildcard's
-         maximized:yes and open full-screen (which was the reported bug). -->
-    <application name="{CALAMARES_WM_NAME}" class="{CALAMARES_WM_CLASS}">
-      <!-- Opt OUT of the wildcard's <maximized>yes</maximized> above: the installer sizes
-           itself (its pages assume its own window size), so it must NOT open maximized. This
-           later-matching rule wins on the maximized field; the centered position is kept
-           force="yes" so a REOPEN re-centres it (Calamares remembers its last geometry). -->
-      <maximized>no</maximized>
-      <position force="yes">
-        <x>center</x>
-        <y>center</y>
-      </position>
-    </application>
   </applications>
 </openbox_config>
 """
@@ -1444,21 +1408,18 @@ def openbox_autostart() -> str:
 command -v setxkbmap >/dev/null 2>&1 && \\
     setxkbmap -layout '{layouts}' -option '{KEYBOARD_TOGGLE}' &
 
-# 7. LIVE-ONLY -- the installer, once, a couple seconds in (Manjaro-style first-run).
-#    The DEFAULT medium opens the Calamares GUI (`--gui` -- azzioinstall has no default
-#    action, so the mode is named explicitly). An "instant" medium instead runs the
-#    UNATTENDED installer: if the instant auto-install hook exists and is executable, run
-#    IT -- a tiny script the compiler baked that execs `azzioinstall --instant ...` with the
-#    operator's chosen identity (correctly quoted), so the box auto-installs with no
-#    interaction. The wrapper elevates via passwordless sudo on the live medium. Both
-#    branches are stripped from the installed autostart so an installed system never
-#    re-opens the installer.
+# 7. LIVE-ONLY -- the installer prompt, once, a couple seconds in.
+#    The DEFAULT medium opens kitty and prints `azzioinstall`'s options (no arguments
+#    prints the modes; the shell stays open so the operator can run one). An "instant"
+#    medium instead runs the UNATTENDED installer: if the instant auto-install hook
+#    exists and is executable, run IT -- a tiny script the compiler baked that execs
+#    `azzioinstall --instant ...` with the operator's chosen identity (correctly quoted).
+#    Both branches are stripped from the installed autostart so an installed system
+#    never re-opens the installer.
 if [ -x '{INSTANT_INSTALL_HOOK_PATH}' ]; then
-    # Instant ISO: run the pre-baked hook, which execs `azzioinstall --instant ...` with the
-    # operator's build-time identity (correctly quoted). Unattended -- no GUI.
     ( sleep 2; '{INSTANT_INSTALL_HOOK_PATH}' ) &
-elif [ -x '{INSTALL_WRAPPER_PATH}' ]; then
-    ( sleep 2; '{INSTALL_WRAPPER_PATH}' --gui ) &
+elif [ -x '{LIVE_INSTALL_TERMINAL_PATH}' ]; then
+    ( sleep 2; '{LIVE_INSTALL_TERMINAL_PATH}' ) &
 fi
 
 # 8. LIVE-ONLY -- first-run SECURITY NOTICE (once). `azzio security-notice` explains that
@@ -1576,19 +1537,18 @@ def install_menu_desktop() -> str:
     (system-wide), so it is not a per-user file and is picked up by the Azzio menu's
     application scan.
 
-    Exec names `--gui` explicitly: azzioinstall has no default action, so a bare invocation
-    would only print help. This entry re-opens the Calamares GUI installer."""
+    It opens kitty, which prints `azzioinstall`'s options and leaves a shell."""
     return """\
 [Desktop Entry]
 Type=Application
 Name=Azzio Linux Installer
 GenericName=System Installer
-Comment=Install Azzio Linux to disk
-Exec=""" + INSTALL_WRAPPER_PATH + """ --gui
+Comment=Open a terminal and show the azzioinstall options
+Exec=""" + LIVE_INSTALL_TERMINAL_PATH + """
 Icon=""" + INSTALLER_ICON_NAME + """
 Terminal=false
 Categories=System;
-Keywords=install;calamares;setup;
+Keywords=install;setup;
 """
 
 
@@ -1603,19 +1563,18 @@ def desktop_installer_launcher() -> str:
     normalizes overlay modes to 0644 in the squashfs unless a path is pinned (the same
     gotcha documented for /usr/local/bin/azzioinstall), so the pin is required.
 
-    Exec names `--gui` explicitly: azzioinstall has no default action, so a bare
-    invocation would only print help. Double-clicking this opens the Calamares GUI."""
+    Double-clicking opens kitty, which prints `azzioinstall`'s options."""
     return """\
 [Desktop Entry]
 Type=Application
 Name=Azzio Linux Installer
 GenericName=System Installer
-Comment=Install Azzio Linux to disk
-Exec=""" + INSTALL_WRAPPER_PATH + """ --gui
+Comment=Open a terminal and show the azzioinstall options
+Exec=""" + LIVE_INSTALL_TERMINAL_PATH + """
 Icon=""" + INSTALLER_ICON_NAME + """
 Terminal=false
 Categories=System;
-Keywords=install;calamares;setup;
+Keywords=install;setup;
 """
 
 
@@ -1661,7 +1620,7 @@ def azzio_command_line_interface() -> str:
       timedate [--resolve]    geolocate by IP (pick a server) and set the timezone
       language [--resolve]    geolocate by IP and set English + the region language
     """
-    from packages.calamares.locale import resolver_country_table_py  # noqa: E402 (locale lives with the calamares package)
+    from install_locale import resolver_country_table_py  # noqa: E402 (country table, single source of truth)
     from packages.azzio.bundle import bundle_source  # noqa: E402 (the command line interface package's bundler)
 
     src = bundle_source()
@@ -1682,56 +1641,46 @@ def azzio_command_line_interface() -> str:
 # azzio_osd() text emitter (which shipped the tkinter osd_indicator.py verbatim) is gone.
 
 
-# --- 9. /usr/local/bin/azzioinstall (privileged Calamares launcher) -------
+# --- 8c. /usr/local/bin/azzio-live-install (kitty + azzioinstall options) --
+def live_install_terminal_sh() -> str:
+    """Open kitty and print `azzioinstall`'s options, then leave a shell.
+
+    `azzioinstall` with no arguments already prints the modes (`--cli`, `--instant`,
+    and their flags) and exits. kitty runs that, then `exec bash` so the window
+    stays and the operator can type a command. Used by the live autostart and by
+    the menu / Desktop launchers."""
+    return """\
+#!/bin/sh
+# Azzio live session: show the azzioinstall options in kitty and stay open.
+exec kitty --title 'Azzio Install' bash -c 'azzioinstall; echo; echo "Run one of the commands above to install."; exec bash'
+"""
+
+
+# --- 9. /usr/local/bin/azzioinstall (scripted installer launcher) ---------
 def install_wrapper_sh() -> str:
-    """The single privileged launch path for Calamares, used by both the OpenBox
-    autostart and the application-menu / Desktop installer launchers. On the live medium `main` has
-    passwordless sudo, so `sudo -E calamares` is the correct, dependency-free way to
-    get root for the GUI installer.
+    """The privileged launcher for the scripted installer (`--cli` / `--instant`).
 
-    -E preserves the X env (DISPLAY, XAUTHORITY, XDG_*) so the root-owned Calamares Qt
-    process can connect to `main`'s X server.
-
-    We deliberately do NOT pass `-c /etc/calamares`. Despite its name, `-c` is a
-    testing-only flag that overrides Calamares' *application data* directory, not just
-    the configuration tree: once set, Calamares looks for qml/, branding/ and
-    settings.conf ONLY under that dir and skips the normal /usr/share/calamares
-    fallback. Our QML ships at /usr/share/calamares/qml (there is no /etc/calamares/qml),
-    so `-c /etc/calamares` made Calamares die at startup with "FATAL: explicitly
-    configured application data directory is missing qml/". With no `-c`, Calamares
-    reads /etc/calamares/settings.conf and branding by default (that IS the sysconfdir
-    it checks first) and finds QML under /usr/share, so the installer launches.
-
-    SCALE (the "installer is scaled way too much" report): Calamares is a Qt app, and
-    the OpenBox session (openbox_environment) exports BOTH desktop scaling channels --
-    the high DPI (Xft.dpi = round(96 * GLOBAL_SCALE), which Qt reads because
-    QT_ENABLE_HIGHDPI_SCALING=1) AND an explicit QT_SCALE_FACTOR=<scale>. Every OTHER
-    app is scaled by exactly ONE channel (GTK/kitty/gedit by the DPI alone -- see
-    packages/openbox/scale), but Calamares, inheriting both, scaled by ~scale x scale
-    (~1.82x at 1.35) and came up nearly full-screen (measured 1872x1023 on 1920x1080).
-    So we pin QT_SCALE_FACTOR=1 for the installer ONLY (via `env` across the sudo
-    boundary, since -E would otherwise carry the session's 1.35 into the root process),
-    leaving it scaled by the DPI channel alone like everything else (~1.35x -> a
-    centered ~1387x758). This is the ONE app that needed the explicit factor dropped;
-    the session env is unchanged so the rest of the desktop keeps its Qt factor."""
+    On the live medium `main` has passwordless sudo, so the wrapper elevates and
+    execs the installer script under /root/azzio. A bare invocation prints the
+    options and does not install. The live session shows those options in kitty
+    (`live_install_terminal_sh`)."""
     return f"""\
 #!/bin/sh
 # azzioinstall -- the Azzio installer launcher for the live session.
 #
 # Front-ends over the SAME install (a mode must be chosen explicitly; no default action):
-#   * GUI (`-g`/`--gui`): the Calamares graphical installer.
 #   * CLI (`-c`/`--cli`): the scripted terminal installer at {INSTALL_CLI_SCRIPT_PATH}.
 #     This is what lets a user install Azzio entirely over an SSH session, with no X.
 #   * INSTANT (`-a`/`--instant`): the CLI installer with every answer pre-seeded to a
 #     default (btrfs, user main, host azzio, tz Asia/Jerusalem, "admin" passwords, DHCP).
 #     Each default can be overridden with an --instant sub-flag (see the sub-flags below).
-#   Bare `azzioinstall` (or -h/--help) prints help and does nothing else.
+#   Bare `azzioinstall` (or -h/--help) prints help and does nothing else. The live
+#   session opens kitty and runs that bare command so the options are on screen.
 #
 # `main` has passwordless sudo on the live medium, so neither path needs a polkit agent.
 #
 # Usage:
 #   azzioinstall                  Show this help (no default action).
-#   azzioinstall -g|--gui         Force the Calamares graphical installer.
 #   azzioinstall -c|--cli         Force the scripted terminal installer (interactive).
 #   azzioinstall -a|--instant     Fully-unattended install with defaults (btrfs, admin pw).
 #   azzioinstall --cli --disk sdX CLI install onto /dev/sdX, no disk prompt.
@@ -1742,21 +1691,17 @@ def install_wrapper_sh() -> str:
 
 usage() {{
     cat <<'EOF'
-Usage: azzioinstall [ -g | -c | -a [instant-options] | --cli --disk <dev> ] [ -h ]
+Usage: azzioinstall [ -c | -a [instant-options] | --cli --disk <dev> ] [ -h ]
 
   (no option), -h, --help
                       Show this help. Running azzioinstall with no option does NOT
                       start an install; pick one of the modes below.
 
-  -g, --gui, --graphical-user-interface
-                      Launch the Calamares graphical installer.
-
   -c, --cli, --command-line-interface
-                      Launch the scripted terminal installer, with parameter parity to
-                      Calamares: it walks the SAME choices as the Calamares pages -- disk
-                      (auto/manual), hostname, username, user password, root password, and
-                      timezone -- then installs. Works over SSH (no X). (The full name is
-                      cosmetic and is NOT prompted; set AZ_INSTALL_FULLNAME to fill it.)
+                      Launch the scripted terminal installer. It walks disk (auto/manual),
+                      hostname, username, user password, root password, and timezone, then
+                      installs. Works over SSH (no X). (The full name is cosmetic and is
+                      NOT prompted; set AZ_INSTALL_FULLNAME to fill it.)
 
   -a, --instant, --automatic
                       Fully-unattended install with defaults, no prompts:
@@ -1821,7 +1766,7 @@ Usage: azzioinstall [ -g | -c | -a [instant-options] | --cli --disk <dev> ] [ -h
                       sshd on for the login user on the INSTALLED system. The live terminal
                       session running the installer is unaffected.
 
-The CLI and GUI installers produce the same system (same packages, same chroot setup, a
+Both install modes produce the same system (same packages, same chroot setup, a
 real user account, a root password, a hostname, and a timezone). All install modes ERASE
 the target disk.
 
@@ -1838,27 +1783,6 @@ AZ_INSTALL_FINAL_INDICATION (True/False; the --final-indication sub-flag sets it
 AZ_INSTALL_LOGS (1 tees the whole install to Shared/install.log; the --logs sub-flag sets it).
 Any prompt left un-seeded is asked interactively.
 EOF
-}}
-
-run_gui() {{
-    # XDG_RUNTIME_DIR is unset before elevating: `sudo -E` would otherwise pass main's
-    # /run/user/1000 through to the root Qt process, which then logs a "runtime directory
-    # is owned by uid 1000, not 0" warning. DISPLAY/XAUTHORITY (the load-bearing X vars)
-    # are still preserved by -E, and root can read main's ~/.Xauthority, so Calamares
-    # connects to the running X server fine.
-    #
-    # No `-c /etc/calamares`: that flag overrides the app-data dir and makes Calamares look
-    # for qml/ under /etc/calamares (which does not exist), a fatal startup error.
-    # Calamares already reads /etc/calamares/settings.conf and branding by default.
-    #
-    # QT_SCALE_FACTOR=1 for the installer ONLY: the session exports QT_SCALE_FACTOR=<scale>
-    # AND a high Xft.dpi (=96*scale), and Qt would apply BOTH -- double-scaling Calamares to
-    # ~scale*scale (~1.82x at 1.35), nearly full-screen. Pinning it to 1 leaves it scaled by
-    # the DPI channel alone (~1.35x). `env QT_SCALE_FACTOR=1` re-sets it ACROSS the sudo
-    # boundary (sudo -E would carry the session's value into root).
-    unset XDG_RUNTIME_DIR
-    export QT_SCALE_FACTOR=1
-    exec sudo -E env QT_SCALE_FACTOR=1 calamares
 }}
 
 run_cli() {{
@@ -1913,8 +1837,8 @@ run_auto() {{
     #   disk      --disk: "auto" (default) = largest FIXED disk (AZ_INSTALL_CHOICE=1, skips
     #             removable/USB); any other value (e.g. "sda", "nvme0n1") = that device
     #             (AZ_INSTALL_CHOICE=2 + AZ_INSTALL_DISK). Whole disk, no swap, unencrypted.
-    #   filesystem btrfs (AZ_INSTALL_FILESYSTEM=btrfs -- parity with the Calamares GUI's
-    #             defaultFileSystemType). Not a sub-flag; --instant is always btrfs.
+    #   filesystem btrfs (AZ_INSTALL_FILESYSTEM=btrfs). Not a sub-flag; --instant is
+    #             always btrfs.
     #   hostname  --hostname (default "azzio")      user  --username (default "main")
     #   full name always blank (cosmetic GECOS; the scripted installer never prompts for it)
     #   timezone  --timezone (default "Asia/Jerusalem")   language English (fixed locale)
@@ -2007,7 +1931,7 @@ run_auto() {{
     run_cli
 }}
 
-# Parse the command line. A MODE must be chosen explicitly (-g/-c/-a); `mode` stays empty until
+# Parse the command line. A MODE must be chosen explicitly (-c/-a); `mode` stays empty until
 # one is set, and a bare invocation (or -h/--help) prints help and exits. The --instant sub-flags
 # (--disk/--hostname/--username/--username-password/--share-username-root-password/
 # --root-password/--timezone/--final) are collected into az_opt_* here and consumed by run_auto;
@@ -2025,7 +1949,6 @@ require_value() {{
 }}
 while [ $# -gt 0 ]; do
     case "$1" in
-        -g|--gui|--graphical-user-interface) mode=gui ;;
         -c|--cli|--command-line-interface) mode=cli ;;
         -a|--instant|--automatic) mode=auto ;;
         # --disk is dual-purpose: `--cli --disk <dev>` pre-seeds the interactive CLI installer's
@@ -2104,8 +2027,8 @@ fi
 
 # GATE (--ssh): --ssh enables sshd on the INSTALLED system, so it only means something for an
 # install mode -- --instant (headless) or --cli (interactive). It is NOT a run_auto sub-flag (it
-# does not set az_seen_auto_flag, so the block above never sees it), and it does NOTHING under
-# --gui (Calamares) or a bare invocation, so reject it there rather than silently drop it.
+# does not set az_seen_auto_flag, so the block above never sees it), and it does NOTHING on
+# a bare invocation, so reject it there rather than silently drop it.
 if [ -n "$az_opt_ssh" ] && [ "$mode" != "auto" ] && [ "$mode" != "cli" ]; then
     echo "azzioinstall: --ssh requires --instant or --cli (it enables ssh on the installed system)." >&2
     usage >&2
@@ -2119,7 +2042,7 @@ fi
 [ -n "$az_opt_ssh" ] && export AZ_INSTALL_SSH="$az_opt_ssh"
 
 # GATE (--logs): like --ssh, --logs only means something for an install mode -- --instant
-# (headless) or --cli (interactive) -- and does nothing under --gui or a bare invocation, so
+# (headless) or --cli (interactive) -- and does nothing on a bare invocation, so
 # reject it there rather than silently drop it.
 if [ -n "$az_opt_logs" ] && [ "$mode" != "auto" ] && [ "$mode" != "cli" ]; then
     echo "azzioinstall: --logs requires --instant or --cli (it tees the install to Shared/install.log)." >&2
@@ -2133,7 +2056,6 @@ fi
 [ -n "$az_opt_logs" ] && export AZ_INSTALL_LOGS=1
 
 case "$mode" in
-    gui) run_gui ;;
     cli) run_cli ;;
     auto) run_auto ;;
     *) usage; exit 0 ;;    # no mode chosen (bare `azzioinstall`) -> help, no install.
@@ -2315,6 +2237,13 @@ PLAN = [
     {
         "builder": install_wrapper_sh,
         "dest": INSTALL_WRAPPER_PATH,
+        "mode": _EXEC,
+        "owner": "root",
+    },
+    {
+        # Live session: kitty that prints `azzioinstall` options and stays open.
+        "builder": live_install_terminal_sh,
+        "dest": LIVE_INSTALL_TERMINAL_PATH,
         "mode": _EXEC,
         "owner": "root",
     },

@@ -117,8 +117,8 @@ So if you plan to use this project in any way, please read the code first. Do no
 
 4. **Live Session and Installation**  
 
-   The ISO boots into a live session and automatically launches the Azzio
-   installer, which is powered by Calamares.
+   The ISO boots into a live session and opens a terminal that prints the
+   `azzioinstall` options. Run one of those commands to install.
 
    From the live session you can:
    - Install Azzio.

@@ -15,7 +15,7 @@ raw rootfs, so Method B works WITH it, not around it):
     packages), so anything installed while live is pacstrapped into the ISO -- THIS is the
     real "current state" capture (mkarchiso rebuilds a clean, bootable rootfs from it);
   * it overlays a CURATED, boot-safe slice into the profile's airootfs/: the user trees
-    (/home, /usr/local, /opt, /etc/skel), the safe config dir /etc/calamares, and ONLY the
+    (/home, /usr/local, /opt, /etc/skel), and ONLY the
     exact azzio /etc FILES (passwd/group/gshadow, hostname, the azzio sudoers drop-ins, and
     the azzio systemd UNIT FILES + logind/udev drop-ins). It DELIBERATELY does NOT overlay
     whole /etc (boot-critical mkinitcpio.conf/fstab/machine-id must stay archiso's) NOR whole

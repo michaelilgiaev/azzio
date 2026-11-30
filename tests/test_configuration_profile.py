@@ -40,19 +40,13 @@ def test_every_file_permission_entry_is_emitted():
         assert f'["{path}"]="{mode}"' in sh
 
 
-def test_calamares_launcher_stays_executable():
-    # Regression guard for the exact bug in the source comment: if this entry is
-    # dropped or its mode drifts from 755, the autostart's `[ -x ... ]` guard is
-    # false and Calamares never launches on the live ISO.
-    assert profile.FILE_PERMISSIONS["/usr/local/bin/azzioinstall"] == "0:0:755"
-    assert '["/usr/local/bin/azzioinstall"]="0:0:755"' in profile.profiledef_sh()
-
-
-def test_ckbcomp_stays_executable():
-    # The vendored ckbcomp (Python port) must keep its exec bit through archiso's mode
-    # normalization, or Calamares cannot run it and the keyboard preview is blank.
-    assert profile.FILE_PERMISSIONS["/usr/bin/ckbcomp"] == "0:0:755"
-    assert '["/usr/bin/ckbcomp"]="0:0:755"' in profile.profiledef_sh()
+def test_installer_launchers_stay_executable():
+    # archiso normalizes overlay modes to 0644 unless a path is pinned. The
+    # autostart's `[ -x ... ]` guard skips a non-executable launcher, so both
+    # the wrapper and the live kitty script must stay 0755.
+    for path in ("/usr/local/bin/azzioinstall", "/usr/local/bin/azzio-live-install"):
+        assert profile.FILE_PERMISSIONS[path] == "0:0:755"
+        assert f'["{path}"]="0:0:755"' in profile.profiledef_sh()
 
 
 def test_application_menu_launcher_stays_executable():

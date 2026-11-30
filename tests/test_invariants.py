@@ -36,18 +36,16 @@ from __future__ import annotations
 import re
 
 import pytest
-import yaml
 
 import compiler
 import makepkg
 import downloader
 import paths
 
-from packages.calamares import calamares
 from packages import openbox as desktop
 from packages import librewolf
 import installer
-from packages.calamares import locale
+import install_locale as locale
 import pacman
 import pkgbuild
 from packages.librewolf import timedate
@@ -68,8 +66,6 @@ import specification_stock_baseline
 # separately below because they are nested dicts, not top-level generators.
 
 _EMITTERS = [
-    *[(f"calamares:{rel}", (lambda v=content: v))
-      for rel, content in calamares.emit_map().items()],
     *[(f"desktop:{e['dest']}", e["builder"]) for e in desktop.emit_plan()],
     ("installer.installer_sh", installer.installer_sh),
     ("installer.chroot_setup_sh", installer.chroot_setup_sh),
@@ -83,7 +79,6 @@ _EMITTERS = [
     ("pacman.build_profile_conf", pacman.build_profile_conf),
     ("pacman.installer_base_conf", pacman.installer_base_conf),
     ("pacman.installer_pacstrap_conf", pacman.installer_pacstrap_conf),
-    ("pkgbuild.pkgbuild_calamares", pkgbuild.pkgbuild_calamares),
     ("pkgbuild.librewolf_desktop", pkgbuild.librewolf_desktop),
     ("pkgbuild.pkgbuild_librewolf", pkgbuild.pkgbuild_librewolf),
     ("pkgbuild.pkgbuild_librewolf_src", pkgbuild.pkgbuild_librewolf_src),
@@ -111,34 +106,13 @@ def test_every_config_emitter_returns_nonempty_str(label, fn):
 
 
 def test_emitter_family_covers_all_config_modules():
-    # Sanity check that the parametrized family did not silently shrink to a
-    # handful of entries -- the whole point is breadth. 19 calamares files (14 base
-    # + shellprocess.conf that clears the live `main` account / installer artifacts +
-    # keyboard.conf that pins the layout and disables auto-guess + shellprocess-desparse.conf
-    # that de-sparsifies /boot so GRUB can read the kernel + finished.conf that adds the
-    # Restart-now option + luksbootkeyfile.conf that embeds the LUKS keyfile so the
-    # encrypted root is not prompted for twice at boot) + 18 OpenBox desktop builders
-    # (emit_plan: the 17 PLAN entries -- xinitrc, openbox rc.xml/environment/autostart, the
-    # DARK + LIGHT themercs, the GTK2/3/4 dark theme defaults, the dconf color-scheme keyfile
-    # + profile, the "installed" autostart staged for the Calamares overwrite, the
-    # application-menu usage.json seed, the system + Desktop installer launchers, the
-    # install wrapper, the azzio command line interface -- plus the appended bash_profile. The
-    # media OSD is NO LONGER here: it is a compiled binary now (on_screen_display.c), installed by build_osd,
-    # not a text emitter. NOW 20: the 19 PLAN entries -- the +2 over the old 17 are the
-    # ~/.Xresources GLOBAL SCALE entry (PROMPT Display/scale task) and the /etc/xdg/azzio-picom.conf
-    # compositor config (fading OFF + opaque frames -- kills the picom fade + transparent-titlebar
-    # defaults) -- plus the appended bash_profile) + 6 installer +
-    # locale + profile + 4 pacman + 4 pkgbuild (calamares + librewolf.desktop + the two
-    # librewolf PKGBUILD tiers) + 1 librewolf emit_plan builder (the AutoConfig override,
-    # now a home file at the profile path, not a packaged /opt file) + 5 timedate
-    # emit_plan builders (applications.py, page.py, assets.py, the launcher, the
-    # azzio-timedate.service unit) + 15 passwords emit_plan builders (the app is one flat
-    # directory now: the entry script, the optional plaintext importer, the 12 working modules
-    # -- __init__, config, cryptography, model, clipboard, clipboard_owner, forms, new_entry,
-    # terminal_user_interface, keyboard, help, and live_keyboard_line (step six: the LIVE
-    # keyboard/Caps-Lock line at the master-password getpass, a verbatim copy of the backup one)
-    # -- and the /usr/local/bin/passwords launcher; no separate pwlib/ directory copy anymore).
-    assert len(_EMITTERS) == 19 + 20 + 6 + 1 + 1 + 4 + 4 + 1 + 5 + 15
+    # Sanity check that the parametrized family did not silently shrink.
+    # 21 OpenBox desktop builders (20 PLAN entries, including the live kitty
+    # launcher, plus the appended bash_profile) + 6 installer + locale + profile
+    # + 4 pacman + 3 pkgbuild (librewolf.desktop + the two librewolf PKGBUILD
+    # tiers) + 1 librewolf emit_plan builder + 5 timedate emit_plan builders
+    # + 15 passwords emit_plan builders.
+    assert len(_EMITTERS) == 21 + 6 + 1 + 1 + 4 + 3 + 1 + 5 + 15
 
 
 def test_recipe_dir_contents_are_nonempty_str_both_tiers():
@@ -154,30 +128,7 @@ def test_recipe_dir_contents_are_nonempty_str_both_tiers():
 
 
 # ---------------------------------------------------------------------------
-# 2. Every YAML configuration Calamares reads parses.
-# ---------------------------------------------------------------------------
-
-def test_every_calamares_yaml_value_parses():
-    # Calamares reads these with libyaml at install time; a parse error there is
-    # a runtime abort with no Python stack. The .qml file is Qt markup, not YAML.
-    for rel, content in calamares.emit_map().items():
-        if rel.endswith(".qml"):
-            continue
-        try:
-            yaml.safe_load(content)
-        except yaml.YAMLError as e:  # pragma: no cover - failure path
-            pytest.fail(f"{rel} is not valid YAML: {e}")
-
-
-def test_exactly_one_calamares_file_is_non_yaml():
-    # Guards the assumption above: only the branding show.qml is exempt from the
-    # YAML-parse contract. A second non-YAML file would slip past the loop.
-    non_yaml = [rel for rel in calamares.emit_map() if rel.endswith(".qml")]
-    assert non_yaml == ["branding/azzio/show.qml"]
-
-
-# ---------------------------------------------------------------------------
-# 3. The shipped package manifest tokenizes clean, no in-block duplicate.
+# 2. The shipped package manifest tokenizes clean, no in-block duplicate.
 # ---------------------------------------------------------------------------
 
 def _tokenize(text: str) -> list[str]:

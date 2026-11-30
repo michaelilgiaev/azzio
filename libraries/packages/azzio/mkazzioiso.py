@@ -20,8 +20,8 @@ squash a raw live rootfs as-is. So Method B works WITH that model instead of aga
      packages) -- this is what captures packages installed while live; mkarchiso pacstraps
      them into a clean, bootable rootfs.
   3. OVERLAY a CURATED, boot-safe slice of the live state into the profile's airootfs/: the
-     user trees /home, /usr/local, /opt, /etc/skel; the safe config dir /etc/calamares; and
-     ONLY the exact azzio /etc FILES (users/branding/sudoers + the azzio unit FILES). NEVER
+     user trees /home, /usr/local, /opt, /etc/skel, and ONLY the exact azzio /etc FILES
+     (users/branding/sudoers + the azzio unit FILES). NEVER
      whole /etc (the live /etc/mkinitcpio.conf lacks the archiso HOOKS, /etc/fstab carries host
      disk UUIDs -> unbootable ISO) and NEVER whole /etc/systemd/system (its enable-symlink
      forest would bake the host's enabled daemons into the live ISO). The recipe's CURATED
@@ -87,9 +87,9 @@ OVERLAY_ETC_FILES = [
     "/etc/udev/rules.d/99-azzio-sleep-policy.rules",
 ]
 
-# A /etc directory that IS safe to overlay wholesale (config data, nothing boot-critical, no
-# enable-symlink forest): the Calamares installer configuration tree.
-OVERLAY_ETC_DIRS = ["/etc/calamares"]
+# No /etc directory is overlaid wholesale. Installer config used to live in
+# /etc/calamares; that tree is gone. Exact azzio files are listed below.
+OVERLAY_ETC_DIRS = []
 
 # The CURATED multi-user.target.wants enable-links to CREATE in the ISO -- mirrors the recipe's
 # _link_services (libraries/compiler.py) EXACTLY, so the emitted live medium enables the same

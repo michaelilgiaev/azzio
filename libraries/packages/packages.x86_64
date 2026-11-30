@@ -281,28 +281,11 @@ xcape
 adwaita-icon-theme
 gnome-themes-extra
 xcursor-themes
-# --- Calamares installer dependencies -------------------------------------
-# The graphical installer (built via makepkg, see configuration/pkgbuild.py) is a Qt6
-# app built on the KDE Frameworks libraries: `pacman -Si calamares` depends on kcrash
-# kconfig kcoreaddons kiconthemes ki18n kpmcore polkit-qt6 qt6-svg solid yaml-cpp (+ the
-# ckbcomp/hwinfo/squashfs-tools already present). These library packages STAY because
-# the installer links them -- they are the installer's toolkit, not a desktop shell.
-# qt6-declarative/qt6-5compat back Calamares' QML pages.
-kpmcore
-qt6-base
-qt6-svg
-qt6-declarative
-qt6-5compat
-kconfig
-kcoreaddons
-ki18n
-kcrash
-kwidgetsaddons
-kiconthemes
-kpackage
-yaml-cpp
+# --- Disk install toolkit -------------------------------------------------
+# The scripted installer (`azzioinstall --cli` / `--instant`) partitions, formats,
+# and bootloads the target. These are the tools that script calls. There is no
+# graphical installer and no Qt/KDE stack.
 polkit
-polkit-qt6
 squashfs-tools
 rsync
 dosfstools
@@ -332,7 +315,6 @@ vlc-plugin-upnp
 dotnet-sdk
 dotnet-runtime
 dotnet-host
-calamares
 mailcap
 librewolf
 gedit

@@ -10,7 +10,7 @@ directly from the same process that parses their live output line-by-line
 Layout: TWO left-aligned rows pinned to the bottom of the terminal via a DECSTBM
 scroll region, so build output scrolls in the rows above them:
 
-    Build packages (calamares, librewolf)          <- line 1: the current step
+    Build packages (librewolf, file_manager)       <- line 1: the current step
     ████████████░░░░░░░░░░░░   50% [7m 32s]         <- line 2: bar, %, stopwatch
 
 On a non-TTY (piped to a file / docker logs without -t) it degrades to plain

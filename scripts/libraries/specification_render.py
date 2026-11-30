@@ -330,7 +330,7 @@ def render(packages, resolved, tiers, tags, glance, graph_rel):
         "downloads packages from, how it resolves the timezone and locale, and "
         "what it pings. Read live from the build configuration "
         "(`libraries/pacman.py`, `libraries/installer.py`, and "
-        "`libraries/packages/calamares/locale.py`), so this list cannot drift from "
+        "`libraries/install_locale.py`), so this list cannot drift from "
         "what the ISO actually does. The system is designed to work fully offline; "
         "these are the endpoints used **when a network is available**.")
     d.w()
@@ -347,7 +347,7 @@ def render(packages, resolved, tiers, tags, glance, graph_rel):
         "the baked-in package cache used when no mirror is reachable.")
     d.w("- **Timezone / locale / keyboard** are auto-detected on first boot from a "
         "geo-IP lookup; if that host is unreachable the defaults (`en_US.UTF-8`, "
-        "`us`) apply. Change the provider in `libraries/packages/calamares/locale.py`.")
+        "`us`) apply. Change the provider in `libraries/install_locale.py`.")
     d.w("- **Time sync** uses systemd-timesyncd's default NTP servers, enabled only "
         "after the connectivity probe succeeds.")
     d.w()

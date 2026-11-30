@@ -34,27 +34,6 @@ def _use_fingerprint_dir(monkeypatch, repo, *, stamp_current):
             makepkg._write_recipe_fingerprint(repo, name, fp)
 
 
-def test_ckbcomp_asset_is_vendored_python_script():
-    # Calamares' keyboard preview shells out to `ckbcomp` to render key legends;
-    # Arch does not package it, so we vendor it as a companion file of the calamares package
-    # (libraries/packages/calamares/ckbcomp.py) -- a Python 3 port of the upstream Perl ckbcomp
-    # (byte-identical output, but no Perl in the tree). It must exist and be that Python script
-    # (not an empty placeholder).
-    src = paths.CKBCOMP_SRC
-    assert src.is_file(), "libraries/packages/calamares/ckbcomp.py is missing"
-    head = src.read_text(errors="ignore")[:200]
-    assert head.startswith("#!/usr/bin/env python3")
-    assert "ckbcomp" in head  # the script's own banner names itself
-
-
-def test_run_installs_ckbcomp_into_usr_bin():
-    # run() must plant the vendored ckbcomp at /usr/bin/ckbcomp (executable) so the
-    # keyboard preview finds it. Assert the copy_data call is present in run().
-    src = inspect.getsource(compiler.run)
-    assert 'copy_data("calamares/ckbcomp.py"' in src
-    assert 'usr/bin/ckbcomp' in src
-
-
 def test_run_emits_the_cli_installer_script():
     # The scripted (terminal/SSH) installer -- the CLI half of azzioinstall -- must be
     # baked into the ISO under /root/azzio so `azzioinstall --cli` can install over SSH.
@@ -62,25 +41,6 @@ def test_run_emits_the_cli_installer_script():
     src = inspect.getsource(compiler.run)
     assert 'installer.installer_sh()' in src
     assert 'azzioinstall-cli.sh' in src
-
-
-def test_emit_calamares_ships_the_window_icon_into_branding():
-    # The installer's WINDOW ICON (the "Az'" tile OpenBox draws on the titlebar) is the
-    # branding productIcon: a real PNG copied INTO branding/azzio/. Assert _emit_calamares
-    # copies the standardized installer icon asset to the branding productIcon file, so the
-    # topbar icon exists and matches the launcher icon.
-    from packages.calamares import calamares
-    from packages import openbox
-
-    src = inspect.getsource(compiler._emit_calamares)
-    # The productIcon is rasterized from the standardized SVG master to a real PNG
-    # (Calamares' QIcon loads a raster file directly).
-    assert "render_svg_png" in src
-    assert "INSTALLER_ICON_ASSET" in src
-    assert "PRODUCT_ICON_FILE" in src
-    # The branding.desc names that same file in productIcon.
-    assert calamares.PRODUCT_ICON_FILE == "productIcon.png"
-    assert openbox.INSTALLER_ICON_ASSET == "icons/azzio.svg"
 
 
 # --- power management emission + enablement (Tasks 1 & 2) -------------------
@@ -482,9 +442,9 @@ def test_cache_complete_false_when_own_recipe_changed(monkeypatch, tmp_path):
     (repo / "calamares-3.0-1-x86_64.pkg.tar.zst").write_text("")
     (repo / "librewolf-1.0-1-x86_64.pkg.tar.zst").write_text("")
     (repo / "file_manager-1-1-x86_64.pkg.tar.zst").write_text("")
-    # Stamp CURRENT fingerprints, then corrupt calamares' to simulate its recipe change.
+    # Stamp CURRENT fingerprints, then corrupt librewolf's to simulate its recipe change.
     _use_fingerprint_dir(monkeypatch, repo, stamp_current=True)
-    makepkg._write_recipe_fingerprint(repo, "calamares", "old_recipe_before_networkq")
+    makepkg._write_recipe_fingerprint(repo, "librewolf", "old_recipe_before_edit")
     (sync / "core.db").write_text("")
     manifest = tmp_path / "packages.x86_64"
     manifest.write_text("# header\nsomepkg\n")

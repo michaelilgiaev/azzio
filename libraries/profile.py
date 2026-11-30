@@ -90,6 +90,10 @@ FILE_PERMISSIONS = {
     # (non-executable), so the autostart's `[ -x ... ]` guard skips it and Calamares
     # never auto-launches. THIS is what breaks the live installer.
     "/usr/local/bin/azzioinstall": "0:0:755",
+    # Live session opens this once: kitty prints `azzioinstall`'s options and stays
+    # open. Same archiso mode-normalization as azzioinstall. Without the pin the
+    # autostart's `[ -x ]` guard skips it and the terminal never appears.
+    "/usr/local/bin/azzio-live-install": "0:0:755",
     "/usr/local/bin/azzio": "0:0:755",
     # The Azzio application-menu launcher (run by the Super key via OpenBox's rc.xml
     # keybind). SAME archiso mode-normalization as
@@ -175,7 +179,7 @@ FILE_PERMISSIONS = {
     # normalization as the executables above: openbox.instant_install_hook_sh is written 0755
     # (emit.write_exec), but the squashfs ships it 0644 unless pinned here -- and then the live
     # OpenBox autostart's `[ -x '/usr/local/share/azzio/instant-install.sh' ]` guard FAILS, the
-    # instant medium boots to the Calamares GUI instead of auto-running `azzioinstall --instant`,
+    # instant medium opens kitty instead of auto-running `azzioinstall --instant`,
     # and the whole --instant feature silently does nothing. The base/sshd media never carry this
     # file, so pinning its mode is inert there (a file_permissions entry for an absent path is a
     # no-op in mkarchiso). Present on the instant media, executable, so the guard passes.
@@ -194,13 +198,6 @@ FILE_PERMISSIONS = {
     # pinned.
     "/home/main/Desktop/azzioinstall.desktop": "1000:998:755",
     "/etc/skel/Desktop/azzioinstall.desktop": "0:0:755",
-    # Vendored ckbcomp (libraries/packages/calamares/ckbcomp.py), a Python 3 port of the
-    # upstream Perl ckbcomp. Same archiso mode-normalization as azzioinstall above: without
-    # an explicit 0755 here it ships 0644, Calamares' `QProcess::start("ckbcomp")`
-    # cannot execute it, and the keyboard-page preview stays BLANK ("ckbcomp not
-    # found, keyboard preview disabled"). This entry keeps the exec bit so the preview
-    # renders key legends.
-    "/usr/bin/ckbcomp": "0:0:755",
     "/etc/sudoers.d/00-secure-path": "0:0:440",
     "/root/azzio/setup-locale.sh": "0:0:755",
     "/etc/systemd/system/locale-setup.service": "0:0:644",

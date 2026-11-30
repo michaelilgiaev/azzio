@@ -14,7 +14,7 @@ sudo. Two tiers are the exception and are gated by a persisted toggle so a plain
   on a DNS lookup. ONLINE runs them. Those tests ALSO keep their own cheap TCP reachability
   probe as a hard safety net, so an ONLINE run on a disconnected box still skips cleanly
   rather than hanging.
-- `root`: tests that need UID 0 to run (the two calamares btrfs loop-mount desparse tests).
+- `root`: tests that need UID 0 to run.
   USER mode (the default) SKIPS the `root`-marked tests. ROOT mode SELECTS them -- they then
   run IF the process is actually UID 0, and otherwise self-skip via their own `os.geteuid()`
   guard (selecting the tier does not force root).

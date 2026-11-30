@@ -53,8 +53,7 @@ from packages.backup import packaging as backup
 # time (cache-first) and exposes the SAME emit_plan() shape the old packages/hypervisor did,
 # so the emit loop below is driven identically -- just sourced from the baby, not from inline.
 import qvm_source
-from packages.calamares import calamares
-from packages.calamares import locale
+import install_locale as locale
 # The packages tree is DISCOVERABLE: `packages` is a namespace package (its directory has NO
 # __init__.py), each package is a SUB-directory with an __init__.py, and
 # package_discovery.with_emit_plan() finds every one exposing an emit_plan() (skipping any
@@ -93,7 +92,7 @@ _DESKTOP_MODIFICATIONS = ("openbox", "librewolf")
 # NOTE: "hypervisor" is gone -- qvm is no longer an inline packages/ dir (it is fetched from
 # GitHub by qvm_source and emitted directly below), so there is no packages/hypervisor for
 # package_discovery to find and nothing to exclude from the auto-emit loop.
-_EXPLICIT_PACKAGES = ("openbox", "librewolf", "application_menu", "window_switcher", "passwords", "backup", "calamares", "azzio")
+_EXPLICIT_PACKAGES = ("openbox", "librewolf", "application_menu", "window_switcher", "passwords", "backup", "azzio")
 import installer
 import pacman
 import profile
@@ -610,28 +609,17 @@ def run(bar: ProgressBar, offline: bool, reclaim_after_mkarchiso,
     # Overlay the releng `archiso` hostname with `azzio` (prompt + fastfetch title).
     emit.write_text(airootfs / "etc/hostname", system.HOSTNAME)
 
-    # 8 -- Overlay the OpenBox live desktop + Calamares installer configuration.
-    # The graphical live session (Manjaro-style): user configs go to BOTH the live
-    # `main` home AND /etc/skel (so a Calamares-created user on the installed system
-    # inherits the same desktop). The tty1 autologin override switches the releng
-    # default (autologin root) to autologin `main`, whose .bash_profile execs startx
-    # into an OpenBox X11 session. The Calamares configuration tree lands under /etc/calamares.
-    bar.step("Overlay OpenBox desktop and Calamares configuration")
+    # 8 -- Overlay the OpenBox live desktop.
+    # User configs go to BOTH the live `main` home AND /etc/skel (so an account the
+    # installer renames inherits the same desktop). The tty1 autologin override
+    # switches the releng default (autologin root) to autologin `main`, whose
+    # .bash_profile execs startx into an OpenBox X11 session. The live session
+    # opens kitty and prints `azzioinstall` options; there is no GUI installer.
+    bar.step("Overlay OpenBox desktop")
     _emit_desktop(airootfs, home, offline)
     _emit_homedir(airootfs, home)
     _emit_apps(airootfs, home, ea)
-    _emit_calamares(airootfs)
     _emit_tty1_autologin(airootfs)
-    # ckbcomp: Calamares' keyboard page renders its on-screen key legends by shelling
-    # out to `ckbcomp`; without it the preview draws BLANK keys ("ckbcomp not found,
-    # keyboard preview disabled"). `ckbcomp` is a self-contained Python 3 port of the
-    # upstream (Debian/Manjaro) Perl ckbcomp -- byte-identical output, no Perl in the
-    # tree -- which Arch does NOT package, so we vendor it as a file in the calamares package
-    # (libraries/packages/calamares/ckbcomp.py holds the script) and copy it verbatim into
-    # /usr/bin. It needs only python (in base) and the XKB data in /usr/share/X11/xkb (shipped
-    # by xkeyboard-config), both present. It lands in the live ISO (as /usr/bin/ckbcomp, no .py
-    # suffix) and is copied to the target by unpackfs.
-    emit.copy_data("calamares/ckbcomp.py", airootfs / "usr/bin/ckbcomp", mode=0o755)
 
     # 9 -- Stage installed-system pacman and pkgs service.
     # The package-management unit of the installed system: its /etc/pacman.conf, the
@@ -713,7 +701,7 @@ def run(bar: ProgressBar, offline: bool, reclaim_after_mkarchiso,
     # source. Whatever is built is dropped into cache/pkgs/repo/, then we
     # RE-reconcile the index and RE-stage the repo into airootfs so mkarchiso's
     # pacstrap (and the on-disk installer) can install them.
-    bar.step("Build packages (calamares, librewolf)")
+    bar.step("Build packages (librewolf, file_manager)")
     makepkg.build_own_packages(offline, full_compile, bar.sub, bar.phase)
     bar.sub_done()
     bar._arm(); bar.draw()
@@ -1202,27 +1190,6 @@ def _emit_homedir(airootfs: Path, home: Path) -> None:
     #    an absolute system path used verbatim (not home-relative like LINKS above).
     for name, abs_target in home_directory.ABSOLUTE_LINKS:
         emit.link(abs_target, home / name)
-
-
-def _emit_calamares(airootfs: Path) -> None:
-    """Write the whole Calamares configuration tree under /etc/calamares."""
-    base = airootfs / "etc/calamares"
-    for rel, content in calamares.emit_map().items():
-        emit.write_text(base / rel, content)
-    # The Calamares WINDOW ICON: rasterize the standardized "Az'" vector app tile to a REAL
-    # PNG inside the branding component dir (branding/azzio/productIcon.png). branding.desc
-    # names it by that branding-relative filename in `productIcon`, so Calamares resolves it
-    # to an absolute path and QIcon() loads it as the window icon -- which OpenBox draws on
-    # the titlebar (rc.xml titleLayout's `N`). Calamares wants a real raster FILE here (a
-    # PNG QIcon loads directly -- see calamares.py PRODUCT_ICON_FILE), so we rasterize the
-    # SVG rather than shipping the vector. Same source asset as the .desktop launcher icon
-    # (packages/openbox.INSTALLER_ICON_ASSET), so the topbar icon matches the launcher.
-    emit.render_svg_png(
-        openbox.INSTALLER_ICON_ASSET,
-        base / "branding" / calamares.BRANDING / calamares.PRODUCT_ICON_FILE,
-        openbox.INSTALLER_ICON_PNG_SIZE,
-        mode=0o644,
-    )
 
 
 def _emit_power(airootfs: Path) -> None:

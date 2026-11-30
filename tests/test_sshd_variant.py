@@ -910,18 +910,17 @@ def test_hook_quotes_shell_metacharacters():
 
 # --- the LIVE autostart wires the hook (and falls back to the GUI) ------------
 
-def test_live_autostart_prefers_hook_then_gui():
+def test_live_autostart_prefers_hook_then_options_terminal():
     a = openbox.openbox_autostart()
     assert openbox.INSTANT_INSTALL_HOOK_PATH in a
-    # The hook is tested in an `if` that gates the `elif ... --gui` fallback, so on an instant ISO
-    # (hook present) the GUI never runs. Assert the CONTROL FLOW, not raw substring order (the
-    # header comment mentions --gui too): the `if [ -x '<hook>' ]` guard must precede the
-    # `elif [ -x '<wrapper>' ]` ... `--gui` runner line.
+    # The hook is tested in an `if` that gates the kitty fallback, so on an instant ISO
+    # (hook present) the options terminal never runs.
     if_line = next(l for l in a.splitlines()
                    if l.lstrip().startswith("if [ -x") and openbox.INSTANT_INSTALL_HOOK_PATH in l)
-    gui_run_line = next(l for l in a.splitlines() if "--gui" in l and "sleep 2" in l)
+    term_run_line = next(l for l in a.splitlines()
+                         if openbox.LIVE_INSTALL_TERMINAL_PATH in l and "sleep 2" in l)
     elif_line = next(l for l in a.splitlines() if l.lstrip().startswith("elif [ -x"))
-    assert a.index(if_line) < a.index(elif_line) < a.index(gui_run_line)
+    assert a.index(if_line) < a.index(elif_line) < a.index(term_run_line)
     assert "sleep 2" in a   # both launches are still guarded/backgrounded
 
 
@@ -930,6 +929,7 @@ def test_installed_autostart_has_neither_hook_nor_installer():
     inst = openbox.openbox_autostart_installed()
     assert openbox.INSTANT_INSTALL_HOOK_PATH not in inst
     assert "azzioinstall" not in inst
+    assert openbox.LIVE_INSTALL_TERMINAL_PATH not in inst
     assert "--gui" not in inst
 
 

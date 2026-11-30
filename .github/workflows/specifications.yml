@@ -1,8 +1,9 @@
 name: Pull Specifications
 
+# Disabled for now. This job committed regenerated specification files as
+# "Github[CI/CD]" on every push to master. Leave the workflow file in place;
+# do not run it on push or by hand until it is turned back on.
 on:
-  push:
-    branches: [master]
   workflow_dispatch: {}
 
 permissions:
@@ -14,6 +15,7 @@ concurrency:
 
 jobs:
   update:
+    if: false
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
