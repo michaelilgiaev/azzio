@@ -189,7 +189,10 @@ You can clone this repository and compile the ISO yourself. The first compile ne
      azzio
    ```
 
-   **Full compile.** Compiles everything from source, which takes hours.
+   **`--full-compile`.** Accepted, and it does not build LibreWolf. The browser is
+   Arch's `extra/librewolf` package in every tier (pacman downloads it with the
+   rest of the manifest). The only package still compiled from our own source is
+   the file manager.
 
    ```
    sudo docker run --network=host --rm -it --init --privileged \

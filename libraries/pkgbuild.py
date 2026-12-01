@@ -1,54 +1,25 @@
 """Azzio OWN package recipes, authored as configuration-as-Python.
 
 Everything the ISO installs that is NOT in the official Arch repositories is
-built from recipes WE write and maintain here -- never from the AUR or any
-community source. Like the rest of azzio.config, each artifact (the PKGBUILDs
-and their companion files) is held as a Python string and emitted into the build
-tree by compiler.py; the emitted files are then consumed by `makepkg`, the official
-Arch build tool, which produces *.pkg.tar.zst dropped into the ISO's offline
-repo. No AUR helper (yay/paru/...) is used.
+built from recipes WE write and maintain here -- never from the AUR. Each
+PKGBUILD is a Python string emitted into the build tree; `makepkg` turns it
+into a *.pkg.tar.zst in the ISO's offline repo. No AUR helper is used.
 
-Two packages are built. Neither is in an official Arch repo, so both are built
-in EVERY tier; --full-compile only changes the recipe librewolf uses:
+LibreWolf is NOT built here. Arch ships it in extra/ (`pacman -S librewolf`),
+so the manifest names `librewolf` and the download step fetches that package
+like any other Arch package. We do not download a Codeberg tarball and we do
+not compile Firefox. Azzio's browser policy (homepage, cookies, bookmarks,
+theme) is a home file from packages/librewolf.emit_plan(), applied on top of
+the Arch package. `--full-compile` does not change this: there is no
+from-source LibreWolf recipe.
 
-  librewolf   -- the privacy-hardened Firefox fork. A from-source Firefox build
-                 takes 1.5-3+ hours and ~16 GB RAM, so there are TWO recipes:
-                   * DEFAULT tier (`compile.sh`)          -> pkgbuild_librewolf()
-                     repackages LibreWolf's official prebuilt tarball, verified by
-                     BOTH a pinned sha256 AND its OpenPGP signature.
-                   * FULL tier   (`compile.sh --full-compile`) -> pkgbuild_librewolf_src()
-                     compiles LibreWolf from Firefox source via LibreWolf's bsys6
-                     build harness.
-                 recipe_dirs(full_compile) picks which pair of recipes to emit.
-
-Pinned upstream facts (versions, URLs, checksums, signing key) live as the
-constants below -- the single source of truth. All checksums were obtained by
-downloading the real artifacts and hashing them, and are re-checked by makepkg
-at build time (it aborts on mismatch). See update notes at the bottom.
+The one recipe here is file_manager, built from its vendored source in every
+tier.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-
-# ---------------------------------------------------------------------------
-# Pinned upstream facts (single source of truth).
-# ---------------------------------------------------------------------------
-# LibreWolf: upstream tag is "153.0.1-1"; pacman-legal pkgver is "153.0.1.1".
-LIBREWOLF_VERSION = "153.0.1-1"
-LIBREWOLF_PKGVER = "153.0.1.1"
-# sha256 from upstream's published .sha256sum, re-verified by download + hash.
-LIBREWOLF_SHA256 = "7b56e06071ece9e711a1c811e64129a3a14775c5fe00a4b777e5cbb0b087b5b5"
-# LibreWolf release signing key -- the PRIMARY key fingerprint of
-# "LibreWolf Maintainers <gpg@librewolf.net>". makepkg's validpgpkeys=() must list
-# the PRIMARY key, NOT the signing subkey: the tarball's detached .sig is made by
-# an ed25519 *subkey* (915585A1C36690B1 / 230FE8E0...C36690B1), and makepkg maps a
-# signing subkey back to its primary and requires THAT primary to be in
-# validpgpkeys. Pinning the subkey fingerprint here made makepkg abort with
-# "invalid public key 662E3CDD...2B12EF16" (the primary it actually needs). Verify
-# on update: `gpg --list-packets <tarball>.sig` shows the signing subkey keyid;
-# `gpg --recv-keys <that keyid>` then shows the primary under `pub`.
-LIBREWOLF_PGP_KEY = "662E3CDD6FE329002D0CA5BB40339DD82B12EF16"
 
 # Azzio File Manager: built from the VENDORED source tree at packages/file_manager/source/ (a git
 # clone committed into the Azzio repo, relicensed GPL-3.0). It is OUR OWN file manager, not a
@@ -61,240 +32,6 @@ LIBREWOLF_PGP_KEY = "662E3CDD6FE329002D0CA5BB40339DD82B12EF16"
 # live on the file_manager package (single source of truth for the source).
 from packages import file_manager as _file_manager  # noqa: E402  (source facts live on the package)
 
-
-# ---------------------------------------------------------------------------
-# librewolf -- shared companion files (used by BOTH tiers)
-# ---------------------------------------------------------------------------
-def librewolf_desktop() -> str:
-    return """\
-[Desktop Entry]
-Name=LibreWolf
-GenericName=Web Browser
-Comment=Browse the web (Azzio build, sessions/cookies persist)
-Exec=/opt/librewolf/librewolf %u
-Icon=librewolf
-Terminal=false
-Type=Application
-MimeType=text/html;text/xml;application/xhtml+xml;application/xml;application/vnd.mozilla.xul+xml;application/rss+xml;application/rdf+xml;image/gif;image/jpeg;image/png;x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/ftp;x-scheme-handler/chrome;video/webm;application/x-xpinstall;
-StartupNotify=true
-StartupWMClass=librewolf
-Categories=Network;WebBrowser;
-Keywords=Internet;WWW;Browser;Web;Explorer;
-Actions=new-window;new-private-window;
-
-[Desktop Action new-window]
-Name=Open a New Window
-Exec=/opt/librewolf/librewolf --new-window %u
-
-[Desktop Action new-private-window]
-Name=Open a New Private Window
-Exec=/opt/librewolf/librewolf --private-window %u
-"""
-
-
-# NOTE on the LibreWolf AutoConfig override (librewolf.overrides.cfg): it is NO LONGER
-# a package companion file. LibreWolf's compiled AutoConfig loader reads it from the
-# user's PROFILE dir (~/.config/librewolf/librewolf/), never from /opt, so shipping it
-# in the package did nothing. It is delivered as a HOME file (mirrored into /etc/skel)
-# by packages/librewolf.emit_plan(), which owns both its content AND its location. This
-# recipe therefore neither generates nor installs it.
-
-
-# ---------------------------------------------------------------------------
-# librewolf -- DEFAULT tier (repackage the verified upstream tarball)
-# ---------------------------------------------------------------------------
-def pkgbuild_librewolf() -> str:
-    dl = f"https://codeberg.org/api/packages/librewolf/generic/librewolf/{LIBREWOLF_VERSION}"
-    tar = f"librewolf-{LIBREWOLF_VERSION}-linux-x86_64-package.tar.xz"
-    return f"""\
-# Maintainer: Azzio <https://github.com/michaelilgiaev/azzio>
-#
-# =============================================================================
-# Azzio OWN PKGBUILD -- librewolf (DEFAULT tier: repackage verified upstream)
-# =============================================================================
-# NOT a community/AUR recipe. Written + maintained by the Azzio project.
-# Generated by packages.pkgbuild.
-#
-# A from-source LibreWolf/Firefox compile takes 1.5-3+ hours and needs ~16 GB
-# RAM. To keep the DEFAULT `compile.sh` build fast, this recipe repackages
-# LibreWolf's OFFICIAL prebuilt generic-Linux tarball, verified TWO ways:
-#   1. pinned sha256sum (from upstream's published .sha256sum), and
-#   2. detached OpenPGP signature (.sig) against the LibreWolf release key.
-# For an all-self-compiled build use `compile.sh --full-compile`, which selects
-# the source recipe instead.
-#
-# SOURCE (fully auditable):
-#   Build system : https://codeberg.org/librewolf/bsys6
-#   Website      : https://librewolf.net/
-#   Tarball      : {dl}/{tar}
-#   Signature    : {dl}/{tar}.sig   (key {LIBREWOLF_PGP_KEY})
-#   Checksum src : {dl}/{tar}.sha256sum
-#   Mirror note  : dl.librewolf.net is the upstream CDN; Codeberg's package API
-#                  hosts the same files (same sha256) and is the active mirror.
-#   License      : MPL-2.0
-# The tarball is built by LibreWolf from Firefox source + LibreWolf's public
-# patch set, so the lineage traces to scrutinizable source even in this path.
-#
-# AZZIO CUSTOMISATION: LibreWolf clears cookies + history on shutdown by
-# default; Azzio relaxes that (sessions/cookies persist) + hides the bookmarks
-# toolbar via LibreWolf's supported AutoConfig override. That override is delivered
-# as a HOME file at the profile path LibreWolf actually reads (NOT packaged here --
-# see packages/librewolf); this recipe is otherwise stock LibreWolf.
-# =============================================================================
-
-pkgname=librewolf
-pkgver={LIBREWOLF_PKGVER}
-_lwver={LIBREWOLF_VERSION}
-pkgrel=1
-pkgdesc="Privacy-hardened Firefox fork, session/cookie persistence (Azzio build)"
-arch=('x86_64')
-url="https://librewolf.net/"
-license=('MPL-2.0')
-depends=('gtk3' 'libxt' 'mime-types' 'dbus' 'ffmpeg' 'nss' 'ttf-font'
-         'libpulse' 'libnotify' 'pciutils')
-options=('!strip')
-
-_dl="{dl}"
-source=(
-  "librewolf-${{_lwver}}-linux-x86_64-package.tar.xz::${{_dl}}/librewolf-${{_lwver}}-linux-x86_64-package.tar.xz"
-  "librewolf-${{_lwver}}-linux-x86_64-package.tar.xz.sig::${{_dl}}/librewolf-${{_lwver}}-linux-x86_64-package.tar.xz.sig"
-  'librewolf.desktop'
-)
-# Tarball: pinned sha256 (+ GPG). .sig: GPG-checked (SKIP sha). Local .desktop:
-# shipped in-repo, reviewed in packages.pkgbuild (SKIP sha). The AutoConfig override
-# is NOT packaged (LibreWolf reads it from the profile dir, not /opt) -- it ships as a
-# home file via packages/librewolf.emit_plan().
-sha256sums=('{LIBREWOLF_SHA256}' 'SKIP' 'SKIP')
-validpgpkeys=('{LIBREWOLF_PGP_KEY}')
-
-package() {{
-  # Tarball extracts to a top-level librewolf/ dir (Firefox-style layout).
-  install -d "$pkgdir/opt"
-  cp -a "$srcdir/librewolf" "$pkgdir/opt/librewolf"
-
-  install -d "$pkgdir/usr/bin"
-  ln -s /opt/librewolf/librewolf "$pkgdir/usr/bin/librewolf"
-
-  install -Dm644 "$srcdir/librewolf.desktop" \\
-    "$pkgdir/usr/share/applications/librewolf.desktop"
-
-  local icon="$srcdir/librewolf/browser/chrome/icons/default/default128.png"
-  [[ -f "$icon" ]] && install -Dm644 "$icon" \\
-    "$pkgdir/usr/share/icons/hicolor/128x128/apps/librewolf.png"
-
-  # NOTE: the Azzio persistence/bookmarks override is NOT installed here. LibreWolf's
-  # AutoConfig loader reads librewolf.overrides.cfg from the user's PROFILE dir
-  # (~/.config/librewolf/librewolf/), never from /opt, so it is delivered as a home file
-  # by packages/librewolf.emit_plan() (compiler.py) instead.
-}}
-"""
-
-
-# ---------------------------------------------------------------------------
-# librewolf -- FULL tier (compile from Firefox source via bsys6)
-# ---------------------------------------------------------------------------
-def pkgbuild_librewolf_src() -> str:
-    return f"""\
-# Maintainer: Azzio <https://github.com/michaelilgiaev/azzio>
-#
-# =============================================================================
-# Azzio OWN PKGBUILD -- librewolf (FULL-COMPILE tier: build from source)
-# =============================================================================
-# NOT a community/AUR recipe. Written + maintained by the Azzio project.
-# Generated by packages.pkgbuild. Selected ONLY by `compile.sh --full-compile`.
-#
-# ///////////////////////////////////////////////////////////////////////////
-#  HEAVY BUILD WARNING: a from-source LibreWolf/Firefox compile takes 1.5-3+
-#  hours on a strong multi-core machine and needs ~16 GB RAM + tens of GB disk.
-#  The default `compile.sh` (repackage tier) exists to avoid this.
-# ///////////////////////////////////////////////////////////////////////////
-#
-# SOURCE (fully auditable):
-#   Build system : https://codeberg.org/librewolf/bsys6   (tag {LIBREWOLF_VERSION})
-#   which fetches Mozilla Firefox source (release 153.0) + LibreWolf's public
-#   patch set/settings, all in the codeberg repos.
-#   License      : MPL-2.0
-#
-# INTEGRITY: bsys6 verifies the Firefox source it downloads against Mozilla's
-# published checksums as part of its own build. We pin bsys6 by git tag.
-# =============================================================================
-
-pkgname=librewolf
-pkgver={LIBREWOLF_PKGVER}
-_lwver={LIBREWOLF_VERSION}
-pkgrel=1
-pkgdesc="Privacy-hardened Firefox fork built FROM SOURCE, persistence (Azzio build)"
-arch=('x86_64')
-url="https://librewolf.net/"
-license=('MPL-2.0')
-depends=('gtk3' 'libxt' 'mime-types' 'dbus' 'ffmpeg' 'nss' 'ttf-font'
-         'libpulse' 'libnotify' 'pciutils')
-# The Firefox build toolchain -- the bulk of what makes the full compile heavy.
-makedepends=('rust' 'clang' 'llvm' 'lld' 'nodejs' 'cbindgen' 'nasm' 'yasm'
-             'python' 'python-setuptools' 'unzip' 'zip' 'gawk' 'perl' 'wget'
-             'mercurial' 'git' 'make' 'pkgconf' 'gtk3' 'nss' 'gcc' 'which'
-             'mesa' 'libpulse' 'dbus-glib' 'alsa-lib')
-options=('!strip' '!lto' '!debug')
-
-source=(
-  "librewolf-bsys6::git+https://codeberg.org/librewolf/bsys6.git#tag=${{_lwver}}"
-  'librewolf.desktop'
-)
-# The AutoConfig override is NOT packaged (LibreWolf reads it from the profile dir, not
-# /opt) -- it ships as a home file via packages/librewolf.emit_plan().
-sha256sums=('SKIP' 'SKIP')
-
-build() {{
-  cd "$srcdir/librewolf-bsys6"
-  # bsys6's documented top-level targets: fetch Firefox source + LibreWolf
-  # patches/settings, build, then produce the generic-linux package tree.
-  #
-  # `make fetch` is the ONLY network step. On an OFFLINE --full-compile rerun the
-  # Azzio build sets AZZIO_OFFLINE=1 and passes makepkg --noextract, so this
-  # same bsys6 tree (already populated by the prior online run's `make fetch`) is
-  # reused as-is: we skip the fetch and go straight to build. If the tree were
-  # gone (a wiped cache) `make build` fails loudly here -- we never silently go
-  # back online. On the normal online run AZZIO_OFFLINE is unset and `make fetch`
-  # populates the tree as before.
-  if [[ -z "${{AZZIO_OFFLINE:-}}" ]]; then make fetch; fi
-  # -j caps parallel compile jobs so the Firefox build (bsys6 -> mach) does not
-  # pin every core for hours. AZZIO_JOBS is exported by makepkg (= cores -
-  # reserved); it defaults to 1 if unset so an isolated recipe run stays safe.
-  make build -j"${{AZZIO_JOBS:-1}}"
-  make package
-}}
-
-package() {{
-  cd "$srcdir/librewolf-bsys6"
-  # Locate the produced package tree / tarball (bsys6 emits under its own dir).
-  local tree
-  tree="$(find . -maxdepth 4 -type d -name librewolf -path '*obj*' 2>/dev/null | head -1)"
-  if [[ -z "$tree" ]]; then
-    local tarball
-    tarball="$(find . -maxdepth 3 -name 'librewolf-*.tar.xz' 2>/dev/null | head -1)"
-    [[ -n "$tarball" ]] || {{ echo "librewolf-src: could not locate build output"; return 1; }}
-    bsdtar -xf "$tarball" -C "$srcdir"
-    tree="$srcdir/librewolf"
-  fi
-
-  install -d "$pkgdir/opt"
-  cp -a "$tree" "$pkgdir/opt/librewolf"
-
-  install -d "$pkgdir/usr/bin"
-  ln -s /opt/librewolf/librewolf "$pkgdir/usr/bin/librewolf"
-
-  install -Dm644 "$srcdir/librewolf.desktop" \\
-    "$pkgdir/usr/share/applications/librewolf.desktop"
-
-  local icon="$pkgdir/opt/librewolf/browser/chrome/icons/default/default128.png"
-  [[ -f "$icon" ]] && install -Dm644 "$icon" \\
-    "$pkgdir/usr/share/icons/hicolor/128x128/apps/librewolf.png"
-
-  # NOTE: the Azzio override is NOT installed here -- LibreWolf reads it from the
-  # profile dir, not /opt, so packages/librewolf.emit_plan() (compiler.py) delivers it as
-  # a home file. See packages/librewolf.
-}}
-"""
 
 
 # ---------------------------------------------------------------------------
@@ -466,38 +203,24 @@ package() {{
 # makepkg stage builds each and drops the result into the offline repo.
 # ---------------------------------------------------------------------------
 def recipe_dirs(full_compile: bool) -> list[tuple[str, dict[str, str]]]:
-    """Which recipes to emit. file_manager and librewolf are built in EVERY
-    tier -- neither is in an official Arch repo. --full-compile only changes
-    the librewolf RECIPE, not the set:
+    """Which recipes to emit. Only file_manager.
 
-      librewolf : default = repackage the verified upstream binary tarball;
-                  --full-compile = compile from Firefox source (1.5-3+ hours).
-      file_manager : always built from the vendored source tree."""
-    # The .desktop is the ONLY companion file the package ships now. The AutoConfig
-    # override (librewolf.overrides.cfg) is NOT packaged: LibreWolf reads it from the
-    # user's PROFILE dir, not /opt, so it is delivered as a home file by
-    # packages/librewolf.emit_plan() (compiler.py) instead -- shipping it under /opt did
-    # nothing. See packages/librewolf.
-    lw_common = {
-        "librewolf.desktop": librewolf_desktop(),
-    }
-    # file_manager: built from the VENDORED source, in EVERY tier -- the symlink-resolve
-    # behaviour is not optional and is baked into that source. PKGBUILD is the only text
-    # companion; the source TREE is copied into the recipe dir separately by
-    # makepkg._emit_recipes (see recipe_source_trees), not carried here as a string.
-    # NOTE: the recipe-dir KEY MUST equal the produced PACKAGE name (pkgname=file_manager) that
-    # the staleness gate globs for -- makepkg._repo_has_all globs `<key>-*.pkg.tar.zst` in the
-    # repo and _current_recipe_fingerprints keys the fingerprint sidecar by this name, so a key
-    # that did not match the pkgname would make the gate permanently stale (it would look for
-    # thunar-*.pkg.tar.zst while the built file is file_manager-*).
-    file_manager = ("file_manager", {
-        "PKGBUILD": pkgbuild_file_manager(),
-    })
-    if full_compile:
-        librewolf = ("librewolf", {"PKGBUILD": pkgbuild_librewolf_src(), **lw_common})
-        return [file_manager, librewolf]
-    librewolf = ("librewolf", {"PKGBUILD": pkgbuild_librewolf(), **lw_common})
-    return [file_manager, librewolf]
+    LibreWolf is Arch extra/librewolf, downloaded by pacman with the rest of the
+    manifest. `full_compile` is accepted so every caller keeps the same signature;
+    it does not add a browser recipe and it does not contact Codeberg.
+
+    file_manager is built from the VENDORED source in every tier. PKGBUILD is the
+    only text companion; the source TREE is copied into the recipe dir separately
+    by makepkg._emit_recipes (see recipe_source_trees).
+
+    The recipe-dir KEY MUST equal the produced PACKAGE name (pkgname=file_manager)
+    that the staleness gate globs for -- makepkg._repo_has_all globs
+    `<key>-*.pkg.tar.zst` and _current_recipe_fingerprints keys the sidecar by
+    this name. A key that did not match the pkgname would make the gate
+    permanently stale.
+    """
+    del full_compile  # tier no longer selects a recipe; see the docstring
+    return [("file_manager", {"PKGBUILD": pkgbuild_file_manager()})]
 
 
 def recipe_source_trees() -> dict[str, Path]:
@@ -509,22 +232,8 @@ def recipe_source_trees() -> dict[str, Path]:
     writable build tree (makepkg's source=() array cannot name a directory, so the tree is NOT a
     source=() entry -- see pkgbuild_file_manager).
 
-    Only file_manager uses this today: its source is the git-cloned tree vendored on the
+    Only file_manager uses this: its source is the git-cloned tree vendored on the
     file_manager package (packages/file_manager.SOURCE_DIR), copied in as ./<SOURCE_SUBDIR>.
-    calamares and librewolf fetch their source in-recipe (tarball / git+), so they are absent
-    here. The key is the recipe-dir name "file_manager" (== the produced package name), matching
+    The key is the recipe-dir name "file_manager" (== the produced package name), matching
     recipe_dirs above."""
     return {"file_manager": _file_manager.SOURCE_DIR}
-
-
-# ---------------------------------------------------------------------------
-# Updating versions:
-#   1. Bump CALAMARES_VERSION / LIBREWOLF_VERSION / LIBREWOLF_PKGVER above.
-#      LIBREWOLF_VERSION is the upstream tag (e.g. "153.0.1-1");
-#      LIBREWOLF_PKGVER is the pacman-legal form (dots only, e.g. "153.0.1.1").
-#   2. Refresh the pinned sha256 from Codeberg's package API:
-#      https://codeberg.org/api/packages/librewolf/generic/librewolf/<tag>/
-#        librewolf-<tag>-linux-x86_64-package.tar.xz.sha256sum
-#   3. If LibreWolf rotates its signing key, update LIBREWOLF_PGP_KEY.
-#   4. Rebuild with FORCE_ONLINE=1 so the new sources are fetched.
-# ---------------------------------------------------------------------------

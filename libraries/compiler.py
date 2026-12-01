@@ -116,7 +116,7 @@ VARIANTS = ("base", "sshd", "instant", "instant+sshd")
 # the bar counts is (15 - 1) + len(VARIANTS) = 14 + len(VARIANTS), and
 # len(STEP_WEIGHTS) - 1 MUST equal that (asserted in test_compiler / test_compiler_driver).
 # The tail weights are, in order: the package-cache giant (250), the makepkg stage (120;
-# our own calamares/librewolf, heavy in the default tier, VERY heavy with --full-compile),
+# file_manager from vendored source; librewolf is the Arch extra package, not built here),
 # and then ONE mkarchiso giant (270) PER POSSIBLE ISO variant -- len(VARIANTS) of them.
 # Every run builds exactly ONE variant (_variants_for), so only ONE of those mkarchiso
 # passes actually runs; the bar is sized for the MAXIMUM and finalize() snaps it to full
@@ -494,9 +494,9 @@ def run(bar: ProgressBar, offline: bool, reclaim_after_mkarchiso,
         instant_azzioinstall_args: list[str] | None = None) -> list[Path]:
     """Execute all steps; return the paths of the built ISOs. Raises on failure.
 
-    full_compile: when True, Azzio's own packages (librewolf) are compiled from
-    source instead of repackaged from the verified upstream tarball. Passed to the
-    makepkg stage below.
+    full_compile: accepted for the CLI. It no longer compiles LibreWolf. The
+    browser is Arch extra/librewolf in every tier. Passed through so the makepkg
+    stage keeps one signature.
 
     ssh_password_hash: the operator's --ssh password ALREADY HASHED (sha-512 crypt),
     or None. Together with instant_azzioinstall_args it selects WHICH single ISO is built
@@ -692,16 +692,13 @@ def run(bar: ProgressBar, offline: bool, reclaim_after_mkarchiso,
     emit.write_exec(ea / "chroot-setup.sh", installer.chroot_setup_sh())
 
     # 13 -- Build Azzio's OWN packages and fold them into the offline repo
-    # (GIANT-ish, weight 120; MUCH heavier under --full-compile). BOTH calamares
-    # and librewolf are built here in EVERY tier -- neither is in an Arch repo
-    # (librewolf never was; calamares was dropped from extra/, now AUR-only, so
-    # step 12 can no longer fetch it). Default tier: calamares from source
-    # (sha256-verified) + librewolf by repackaging the verified upstream binary
-    # tarball. --full-compile: calamares from source + librewolf from Firefox
-    # source. Whatever is built is dropped into cache/pkgs/repo/, then we
+    # (weight 120). The only package built here is file_manager (vendored source).
+    # LibreWolf is extra/librewolf, already downloaded in step 12 with the rest of
+    # the manifest -- we do not fetch a Codeberg tarball and we do not compile
+    # Firefox. Whatever makepkg builds is dropped into cache/pkgs/repo/, then we
     # RE-reconcile the index and RE-stage the repo into airootfs so mkarchiso's
-    # pacstrap (and the on-disk installer) can install them.
-    bar.step("Build packages (librewolf, file_manager)")
+    # pacstrap (and the on-disk installer) can install it.
+    bar.step("Build packages (file_manager)")
     makepkg.build_own_packages(offline, full_compile, bar.sub, bar.phase)
     bar.sub_done()
     bar._arm(); bar.draw()
@@ -709,7 +706,7 @@ def run(bar: ProgressBar, offline: bool, reclaim_after_mkarchiso,
 
     # The build pacman.conf was resolved at step 11, BEFORE the cache + our own packages
     # existed. Now that the local repo is complete (every pinned Arch package including
-    # the lib32-* multilib set, plus our calamares/librewolf/file_manager, all indexed),
+    # the lib32-* multilib set, plus extra/librewolf and our file_manager, all indexed),
     # RE-resolve it to install purely from that file:// repo -- otherwise a cold build
     # (empty cache + foreign-host mirrors the step-11 probe cannot reach) would pacstrap
     # against a conf with no local repo and abort on "target not found: calamares" and
@@ -1257,10 +1254,10 @@ def _emit_tty1_autologin(airootfs: Path) -> None:
 
 
 def _refresh_own_in_pacstrap_cache(full_compile: bool = False) -> None:
-    """Refresh the packages the makepkg stage BUILT (calamares and librewolf, both
-    tiers) IN the persistent pacstrap CacheDir (cache/pacman-pkg) so mkarchiso's
-    pacstrap always reads the freshly-rebuilt bytes from cache -- never a stale
-    copy, and never a file:// re-fetch. The downloaded Arch packages are immutable
+    """Refresh the packages the makepkg stage BUILT (file_manager) IN the persistent
+    pacstrap CacheDir (cache/pacman-pkg) so mkarchiso's pacstrap always reads the
+    freshly-rebuilt bytes from cache -- never a stale copy, and never a file://
+    re-fetch. Downloaded Arch packages, including extra/librewolf, are immutable
     per version and handled by the normal cache path, so they are deliberately NOT
     touched here.
 
@@ -1277,8 +1274,8 @@ def _refresh_own_in_pacstrap_cache(full_compile: bool = False) -> None:
       2. file:// max-file-size abort. Simply DELETING the stale copy (an earlier
          fix) forced pacstrap to re-fetch from the file:// repo -- but pacman caps
          a file:// transfer at the DB-recorded size and rejects a package that hits
-         exactly that ceiling ("Exceeded the maximum allowed file size"), which the
-         138 MB librewolf package does. Observed exactly this.
+         exactly that ceiling ("Exceeded the maximum allowed file size"). Observed
+         on the old self-built librewolf package, which this refresh was written for.
 
     Overwriting the cached copy in place with the current repo bytes gives pacstrap
     a VALID cache hit: the checksum matches (correct content) and no download
@@ -1292,7 +1289,7 @@ def _refresh_own_in_pacstrap_cache(full_compile: bool = False) -> None:
     from makepkg import produced_names
     PRODUCED = produced_names(full_compile)          # this tier: which to REFRESH (copy in)
     # Every name the makepkg stage can EVER produce. Both tiers build the same set
-    # (calamares + librewolf) now, so this union equals PRODUCED -- it is kept as a
+    # (file_manager) now, so this union equals PRODUCED -- it is kept as a
     # union so that if the tiers ever diverge again, cleanup still spans BOTH sets.
     # It must: a byte-different rebuild under the SAME version-rel filename left in
     # this CacheDir by a prior run would fail pacstrap's checksum check, and with
@@ -1332,7 +1329,7 @@ def _refresh_own_in_pacstrap_cache(full_compile: bool = False) -> None:
     # one). Only makepkg-built packages need their bytes forced in place -- downloaded
     # Arch packages (default-tier calamares) are re-fetched from the file:// repo on the
     # clean miss the cleanup produced, so we do NOT copy them here (that would also hit
-    # the file:// max-file-size cap that motivated in-place refresh for big librewolf).
+    # the file:// max-file-size cap that motivated in-place refresh).
     for name in PRODUCED:
         for repo_copy in repo.glob(f"{name}-*.pkg.tar.zst"):
             cached = cache / repo_copy.name
@@ -1355,20 +1352,20 @@ def _refold_own_packages_into_repo(W: Path, full_compile: bool = False) -> None:
     RE-stage the repo + db into the airootfs payload dir. build_cache already
     staged the Arch packages there; this overlays our built package(s) on top so
     mkarchiso's pacstrap and the on-disk installer resolve them from the same
-    offline repo. full_compile decides which packages count as OUR built ones
-    (default: librewolf only; full: calamares + librewolf)."""
+    offline repo. full_compile does not change the set: file_manager is the only
+    package we build. extra/librewolf is downloaded, not refreshed here."""
     pkg_repo = paths.PKG_REPO
     pkg_db = paths.PKG_DB
     # Re-run the incremental index reconcile (delta: only the 2 new packages added).
     downloader._reconcile_index(pkg_repo, lambda _p: None)
     # FORCE re-add of our OWN packages so the DB checksum tracks the just-rebuilt
     # file. _reconcile_index keys the delta by name-ver-rel: a rebuilt own package
-    # keeps its version (e.g. librewolf-153.0.1-1) but makepkg is NOT reproducible,
+    # keeps its version (e.g. file_manager-1-1) but makepkg is NOT reproducible,
     # so the *bytes* (hence the SHA256/CSIZE the .db records) change every build.
     # The delta sees the key already indexed and SKIPS it, leaving the DB pinned to
     # a PRIOR build's checksum while the repo file is the current one. pacstrap then
     # validates the current file against the stale DB checksum and aborts with
-    # "invalid or corrupted package (checksum)" (observed exactly this on librewolf).
+    # "invalid or corrupted package (checksum)" (observed on a rebuilt own package).
     # repo-add (no -n) overwrites the same-version entry, refreshing SHA256+CSIZE to
     # match the file on disk. Idempotent and cheap (2 packages).
     downloader._readd_own_packages(pkg_repo, full_compile)
@@ -1376,7 +1373,7 @@ def _refold_own_packages_into_repo(W: Path, full_compile: bool = False) -> None:
     # persistent pacstrap CacheDir. Refresh them IN PLACE with the freshly-rebuilt
     # bytes so mkarchiso's pacstrap gets a valid cache hit -- avoiding both the
     # checksum-mismatch abort AND the file:// max-file-size abort a delete-and-
-    # refetch would trigger on the 138 MB librewolf package.
+    # refetch would trigger on a large rebuilt package.
     _refresh_own_in_pacstrap_cache(full_compile)
     # Re-stage into the airootfs payload the on-disk installer copies from.
     ea = W / "airootfs" / "root/azzio"
@@ -1737,7 +1734,7 @@ def _finalize_build_pacman_conf(W: Path) -> None:
 
     By this point (after _refold_own_packages_into_repo) cache/pkgs/repo/ holds every
     pinned Arch package -- INCLUDING the lib32-* multilib set the download step fetched --
-    plus our built calamares/librewolf/file_manager, and the reconciled index exists. Switching
+    plus extra/librewolf and our built file_manager, and the reconciled index exists. Switching
     the conf to that all-file:// SigLevel=Never repo makes pacstrap resolve the ENTIRE
     manifest locally, with no network Include to stall on. Idempotent: an already-offline
     conf (the complete-cache path) just gets re-written to the same local repo.
@@ -1788,16 +1785,15 @@ def _probe_and_maybe_switch(W: Path, conf: str, localrepo: Path, bar: ProgressBa
     if ok:
         print("    [+] No local repo cached, mirrors reachable -- building online "
               "(Arch packages fetched; our own from the local repo).")
-        # Even here the local file:// repo must be added: our OWN packages (calamares,
-        # librewolf) live on no mirror, and we OVERRIDE stock thunar with our file_manager
-        # package (provides/replaces thunar). append_local_repo lists our repo BEFORE
-        # [core]/[extra] so pacman prefers ours for any name we carry -- REQUIRED because
-        # pacman picks by repo order, not by highest version, so a repo listed after [extra]
-        # would have extra's stock thunar (and stock librewolf) shadow ours, and the ISO
-        # would ship the unfixed binaries. Safe: our repo came from the same pinned ALA snapshot, so every
-        # non-overridden name is byte-identical. SigLevel=Never on the local repo, so our
-        # unsigned built packages need no .sig. This is the ONLY branch that still contacts
-        # the network, and only because nothing is cached yet.
+        # Even here the local file:// repo must be added: file_manager lives on no
+        # mirror (makepkg builds it into this repo). librewolf does NOT: it is
+        # extra/librewolf, downloaded into the same repo by pacman -Sw. append_local_repo
+        # lists our repo BEFORE [core]/[extra] so pacman prefers it for any name we
+        # carry. Safe: the downloaded packages came from the same pinned ALA snapshot,
+        # so every non-built name is byte-identical to extra. SigLevel=Never on the
+        # local repo, so the unsigned file_manager package needs no .sig. This is the
+        # ONLY branch that still contacts the network, and only because nothing is
+        # cached yet.
         conf = pacman.append_local_repo(conf, str(localrepo))
         emit.write_text(W / "pacman.conf", conf)
     else:
@@ -1997,18 +1993,19 @@ def _drive_mkarchiso_progress(proc, bar: ProgressBar) -> None:
 def cache_is_complete() -> bool:
     """The cache-first verdict: a COMPLETE cache => build with zero server contact.
     Complete = local repo index symlink + at least one indexed pkg + synced DBs +
-    OUR OWN built packages (calamares, librewolf) actually present.
+    OUR OWN built package (file_manager) actually present. LibreWolf is a normal
+    downloaded package (extra/librewolf), covered by the manifest clause below.
     FORCE_ONLINE=1 overrides (re-fetch without wiping).
 
     The own-packages clause is load-bearing: a cache can hold all 800+ downloaded
-    Arch packages, a valid index, and synced DBs yet still LACK calamares/librewolf
-    (they are compiled by the makepkg stage, not downloaded -- so a fresh cache, or
-    one warmed by an earlier run that died before step 14, never has them). Without
+    Arch packages, a valid index, and synced DBs yet still LACK file_manager
+    (it is compiled by the makepkg stage, not downloaded -- so a fresh cache, or
+    one warmed by an earlier run that died before that step, never has it). Without
     this clause cache_is_complete() returned True, the build took the OFFLINE path,
-    and makepkg.build_own_packages then refused offline because the packages it was
-    supposed to produce were absent -- a permanent deadlock (offline can't build
-    them; nothing ever downgrades to online to build them). Treating their absence
-    as an incomplete cache makes the build go ONLINE, compile them, drop them into
+    and makepkg.build_own_packages then refused offline because the package it was
+    supposed to produce was absent -- a permanent deadlock (offline can't build
+    it; nothing ever downgrades to online to build it). Treating its absence
+    as an incomplete cache makes the build go ONLINE, compile it, drop it into
     cache/pkgs/repo/, and be genuinely offline-complete on the next run."""
     if os.environ.get("FORCE_ONLINE", "0") == "1":
         return False
@@ -2019,18 +2016,13 @@ def cache_is_complete() -> bool:
     if not paths.PKG_SYNC_DB.is_dir() or not any(paths.PKG_SYNC_DB.glob("*.db")):
         return False
     # Own-packages clause, recipe-AWARE: the offline repo must hold a package for
-    # every own package (calamares, librewolf, file_manager) AND that package must have
-    # been built from the CURRENT recipe. _repo_is_current pairs the existence check
-    # with a recipe-fingerprint match, so EDITING a recipe -- e.g. adding the networkq
-    # source patch to the calamares PKGBUILD -- demotes this run to online and rebuilds
-    # the package, instead of silently reusing the stale binary (which shipped a
-    # calamares that listed `networkq` in settings.conf but had no such module, so it
-    # aborted at startup with "networkq@networkq could not be loaded"). Same spirit as
-    # the manifest-coverage clause below. produced_names is tier-independent, and
+    # every own package (file_manager) AND that package must have been built from
+    # the CURRENT recipe. _repo_is_current pairs the existence check with a
+    # recipe-fingerprint match, so EDITING the file_manager recipe demotes this run
+    # to online and rebuilds, instead of silently reusing the stale binary.
+    # produced_names is tier-independent (librewolf is extra/, not built here), and
     # _repo_is_current derives the fingerprint set from recipe_dirs the same way, so
-    # full_compile=False is correct regardless of the eventual --full-compile flag
-    # (the recipe FILES are identical across tiers for calamares/file_manager; librewolf's
-    # differ, but a librewolf-recipe change correctly forces a rebuild either way).
+    # full_compile=False is correct regardless of --full-compile.
     if not makepkg._repo_is_current(paths.PKG_REPO, full_compile=False):
         return False
     # Manifest-coverage clause (same spirit as the own-packages clause above): the
@@ -2044,12 +2036,8 @@ def cache_is_complete() -> bool:
     # full_compile=False matches the produced_names call above.
     if downloader.missing_from_repo(paths.PKG_REPO, full_compile=False):
         return False
-    # NOTE: a COMPLETE cache makes the build go offline for BOTH tiers, but the two
-    # tiers then diverge inside makepkg.build_own_packages: the default tier trusts
-    # the cached own packages and SKIPS makepkg, while a --full-compile offline rerun
-    # RE-COMPILES librewolf from the source fetched into the makepkg scratch by the
-    # prior online run (no network). So "offline" here means "no server contact",
-    # not "no compile" -- the recompile stays entirely local.
+    # A COMPLETE cache makes the build go offline and skip makepkg when file_manager
+    # was built from the current recipe. There is no from-source LibreWolf rerun.
     return True
 
 
@@ -2143,13 +2131,13 @@ def main() -> int:
     # progress bar -- which paints to the RAW terminal only -- never reaches the log.
     logstream.install()
 
-    # --full-compile: build Azzio's own packages entirely from source (incl. the
-    # multi-hour LibreWolf/Firefox compile) rather than repackaging the verified
-    # upstream LibreWolf tarball. Default is the fast repackage tier.
+    # --full-compile used to compile LibreWolf from Firefox source (Codeberg bsys6)
+    # or, in the default tier, repackage a Codeberg tarball. Arch now ships
+    # extra/librewolf, so the flag does not build the browser in either tier.
     full_compile = "--full-compile" in sys.argv[1:]
     if full_compile:
-        print("[*] --full-compile: Azzio's own packages will be built ENTIRELY from source.")
-        print("    This includes a LibreWolf/Firefox compile that can take 1.5-3+ hours.")
+        print("[*] --full-compile: LibreWolf is installed from Arch extra (pacman).")
+        print("    This flag does not compile Firefox and does not contact Codeberg.")
 
     # --use-each-cpu: lift the hardcoded 75% compile cap and use EVERY logical CPU
     # (one job per core). Recorded process-wide (and in AZZIO_USE_EACH_CPU) so

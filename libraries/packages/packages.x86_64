@@ -316,6 +316,9 @@ dotnet-sdk
 dotnet-runtime
 dotnet-host
 mailcap
+# LibreWolf: Arch extra/librewolf. pacman downloads it with the rest of this
+# manifest. Azzio does not rebuild it and does not fetch a Codeberg tarball.
+# Browser policy (homepage, cookies, theme) is packages/librewolf, a home file.
 librewolf
 gedit
 gimp

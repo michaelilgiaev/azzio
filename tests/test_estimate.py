@@ -112,25 +112,24 @@ def test_flag_map_has_six():
 
 
 # --- compute anchors per tier -----------------------------------------------
-def test_base_core_hours_ordering():
-    assert estimate.BASE_CORE_HOURS_DEFAULT < estimate.BASE_CORE_HOURS_FULL
+def test_base_core_hours_are_equal():
+    # Neither tier compiles Firefox. file_manager is the only compile, so the
+    # anchors match.
+    assert estimate.BASE_CORE_HOURS_DEFAULT == estimate.BASE_CORE_HOURS_FULL
 
 
-def test_default_compute_ranges_below_full_same_machine():
-    # The default tier compiles only calamares (minutes); the full tier compiles
-    # librewolf/Firefox (hours). Same eff_cores divides both anchors, so the ranges
-    # never overlap on ANY machine.
+def test_default_compute_matches_full_same_machine():
     d = estimate.estimate_compute("default")
     f = estimate.estimate_compute("full")
-    assert d["high_hours"] < f["low_hours"]
+    assert d["low_hours"] == f["low_hours"]
+    assert d["high_hours"] == f["high_hours"]
 
 
-def test_default_tier_no_ram_warning(monkeypatch):
-    # Firefox (full tier) is memory-bound; calamares (default tier) is not. A RAM-
-    # starved machine warns only for full.
+def test_neither_tier_warns_about_firefox_ram(monkeypatch):
+    # There is no Firefox link. A small machine does not get the old full-tier warning.
     monkeypatch.setattr(estimate, "_total_ram_gb", lambda: 4.0)
     assert estimate.estimate_compute("default")["ram_warning"] is False
-    assert estimate.estimate_compute("full")["ram_warning"] is True
+    assert estimate.estimate_compute("full")["ram_warning"] is False
 
 
 def test_full_tier_no_warning_with_ample_ram(monkeypatch):
@@ -139,13 +138,10 @@ def test_full_tier_no_warning_with_ample_ram(monkeypatch):
 
 
 # --- download-size model ----------------------------------------------------
-def test_download_size_full_exceeds_default():
-    assert estimate.download_size_bytes("full") > estimate.download_size_bytes("default")
-
-
-def test_download_size_diff_is_firefox_minus_librewolf():
-    assert (estimate.download_size_bytes("full") - estimate.download_size_bytes("default")
-            == estimate.FIREFOX_SRC_BYTES - estimate.LIBREWOLF_BIN_BYTES)
+def test_download_size_tiers_match():
+    # extra/librewolf is inside the pacman closure. There is no Codeberg tarball
+    # on the default tier and no Firefox source checkout on the full tier.
+    assert estimate.download_size_bytes("full") == estimate.download_size_bytes("default")
 
 
 def test_manifest_count_matches_packages_parse():

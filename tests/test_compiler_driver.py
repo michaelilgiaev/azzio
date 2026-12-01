@@ -442,9 +442,9 @@ def test_cache_complete_false_when_own_recipe_changed(monkeypatch, tmp_path):
     (repo / "calamares-3.0-1-x86_64.pkg.tar.zst").write_text("")
     (repo / "librewolf-1.0-1-x86_64.pkg.tar.zst").write_text("")
     (repo / "file_manager-1-1-x86_64.pkg.tar.zst").write_text("")
-    # Stamp CURRENT fingerprints, then corrupt librewolf's to simulate its recipe change.
+    # Stamp CURRENT fingerprints, then corrupt file_manager's to simulate its recipe change.
     _use_fingerprint_dir(monkeypatch, repo, stamp_current=True)
-    makepkg._write_recipe_fingerprint(repo, "librewolf", "old_recipe_before_edit")
+    makepkg._write_recipe_fingerprint(repo, "file_manager", "old_recipe_before_edit")
     (sync / "core.db").write_text("")
     manifest = tmp_path / "packages.x86_64"
     manifest.write_text("# header\nsomepkg\n")
@@ -521,12 +521,10 @@ def test_cache_complete_false_when_manifest_package_missing(monkeypatch, tmp_pat
 
 
 def test_cache_complete_ignores_own_packages_absent_from_repo_files(monkeypatch, tmp_path):
-    # The coverage clause must EXCLUDE our own built packages the same way the
-    # downloader excludes them from `pacman -Sw`: calamares/librewolf live on no
-    # mirror, so their manifest entries must not be counted as "missing downloads"
-    # (their presence is already enforced by the own-packages clause via the file
-    # they DO get after makepkg). Here calamares is in the manifest AND present as a
-    # file, librewolf is in the manifest AND present -- and a plain Arch pkg covers.
+    # The coverage clause EXCLUDES file_manager the same way the downloader excludes
+    # it from `pacman -Sw` (we build it; it is on no mirror). librewolf is extra/,
+    # so it IS a download: this cache counts as complete only because the librewolf
+    # package file is present, same as somepkg and calamares.
     monkeypatch.setenv("FORCE_ONLINE", "0")
     repo = tmp_path / "repo"
     sync = tmp_path / "db" / "sync"
@@ -705,9 +703,9 @@ def test_probe_goes_online_only_when_no_local_repo(monkeypatch, tmp_path):
     compiler._probe_and_maybe_switch(W, conf, localrepo, bar=None)
     written = (W / "pacman.conf").read_text()
     assert _active(written, "Include = /etc/pacman.d/mirrorlist") != []
-    # The local file:// repo MUST still be appended: our own packages (calamares/
-    # librewolf/file_manager) live on no mirror and are built into it at step 14, so a cold
-    # build would fail to resolve them without this. Guards against a future edit that
+    # The local file:// repo MUST still be appended: file_manager lives on no mirror
+    # and is built into it, so a cold build would fail to resolve it without this.
+    # librewolf is extra/ and is downloaded into that same repo. Guards against a future edit that
     # drops append_local_repo from the online branch (the one thing the network-repo
     # assertion above would not catch).
     assert "[pacstrap-azzio-repo]" in written

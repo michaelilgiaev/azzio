@@ -11,15 +11,11 @@ There are two tiers and three modes, giving six flags:
   --estimate-full-compile-only-compute  full tier,    compute only
   --estimate-full-compile-only-network  full tier,    network only
 
-TIERS differ in what actually gets compiled/downloaded:
-  * default -- calamares is compiled from source (a moderate C++/CMake build,
-               order of minutes) and librewolf is REPACKAGED from a verified
-               ~85 MB prebuilt tarball (no compile).
-  * full    -- calamares from source PLUS librewolf compiled from Firefox source
-               (a huge C++/Rust build: 1.5-3+ hours, wants ~16 GB RAM). That
-               compile dominates the wall-clock and is almost perfectly parallel,
-               so it scales inversely with usable core count, with RAM as a hard
-               floor (Firefox linking swaps on a RAM-starved machine).
+TIERS no longer differ. LibreWolf is Arch extra/librewolf in both, downloaded
+with the rest of the package closure (no Codeberg tarball, no Firefox compile).
+The only package compiled from source is file_manager, a moderate C build, in
+every tier. The six flags stay so existing command lines keep working; a
+"full" estimate reports the same work as the default.
 
 COMPUTE is a HEURISTIC, not a benchmark: it reads core count, CPU model/clock and
 total RAM and prints a rough range. NETWORK runs a REAL, timeout-bounded bandwidth
@@ -70,17 +66,15 @@ def parse_estimate_flag(argv: list[str]) -> tuple[str, str] | None:
 
 
 # --- compute heuristic ------------------------------------------------------
-# Anchors are total single-core-equivalent hours of compile work for the tier.
-# full: a from-source LibreWolf/Firefox build (plus calamares) is ~16 core-hours,
-# so a fast 8-core machine lands around ~2h. default: ONLY calamares is compiled
-# (a Qt6/KF6 CMake project -- configure + compile + link of a moderate C++
-# codebase); ~0.35 core-hours = 21 core-minutes, so the same 8-core box lands
-# around ~2.6 min. librewolf is repackaged in the default tier, so it adds no
-# compile time. We spread the anchor across effective cores, then widen to a
-# range for machine-specific factors (clock, memory bandwidth, disk, thermal).
-BASE_CORE_HOURS_FULL = 16.0     # calamares + librewolf/Firefox from source
-BASE_CORE_HOURS_DEFAULT = 0.35  # calamares only (librewolf is repackaged)
-MIN_RAM_GB_COMFORTABLE = 16.0   # below this, the Firefox link/codegen swaps
+# Anchors are total single-core-equivalent hours of compile work. Both tiers
+# compile only file_manager (a moderate autotools C build, on the order of
+# minutes). LibreWolf is the Arch package, so it adds no compile time and no
+# Firefox-link RAM floor. The two constants are equal on purpose: --full-compile
+# does not build the browser. We spread the anchor across effective cores, then
+# widen to a range for machine-specific factors (clock, memory bandwidth, disk).
+BASE_CORE_HOURS_FULL = 0.35     # file_manager only (librewolf is extra/)
+BASE_CORE_HOURS_DEFAULT = 0.35  # same work as full
+MIN_RAM_GB_COMFORTABLE = 16.0   # unused: no Firefox link in either tier
 
 
 def _base_core_hours(tier: str) -> float:
@@ -133,11 +127,9 @@ def estimate_compute(tier: str) -> dict:
     eff_cores = cores if cores <= 8 else 8 + (cores - 8) * 0.6
     wall_hours = _base_core_hours(tier) / max(eff_cores, 1.0)
 
-    # RAM penalty: ONLY the full tier is memory-bound (Firefox links under memory
-    # pressure and swaps below the comfortable floor). The default tier compiles
-    # only calamares, which does not pressure memory, so it is RAM-independent and
-    # never carries the penalty or the swap warning.
-    ram_low = tier == "full" and bool(ram) and ram < MIN_RAM_GB_COMFORTABLE
+    # No Firefox link in either tier, so RAM does not change the range. `ram` is
+    # still reported in the result so the estimate can print it.
+    ram_low = False
     if ram_low:
         wall_hours *= 1.0 + (MIN_RAM_GB_COMFORTABLE - ram) / MIN_RAM_GB_COMFORTABLE
 
@@ -161,16 +153,13 @@ def estimate() -> dict:
 # manifest carries ~224 explicit entries; the closure a full headed ISO resolves
 # is ~1200, so we scale the explicit count by TRANSITIVE_FACTOR (floored so an
 # edited/short manifest never under-estimates), times an average compressed
-# package size. Both tiers download the same Arch package closure plus the
-# calamares source tarball; the tier-specific extra is librewolf (default: an
-# ~85 MB prebuilt binary; full: the bsys6 git tree + the Firefox source that
-# `make fetch` pulls, ~750 MB).
+# package size. Both tiers download the same Arch package closure. extra/librewolf
+# is one package inside that closure (no separate Codeberg tarball, no Firefox
+# source checkout).
 TRANSITIVE_FACTOR = 5.0          # 224 explicit -> ~1120 closure (~1200 ballpark)
 MIN_PKG_COUNT = 1000             # floor: a trimmed manifest never underestimates
 AVG_PKG_BYTES = 3_500_000        # ~3.5 MB avg compressed .pkg.tar.zst (desktop mix)
-CALAMARES_SRC_BYTES = 8_000_000  # calamares source tarball, both tiers
-LIBREWOLF_BIN_BYTES = 85_000_000   # verified upstream librewolf binary tarball + sig
-FIREFOX_SRC_BYTES = 750_000_000    # bsys6 git + Firefox source pulled by `make fetch`
+CALAMARES_SRC_BYTES = 8_000_000  # kept so the historical size floor does not drop
 
 
 def _manifest_pkg_count(packages_file: Path = paths.PACKAGES_FILE) -> int:
@@ -189,10 +178,11 @@ def estimated_pkg_count(packages_file: Path = paths.PACKAGES_FILE) -> int:
 
 
 def download_size_bytes(tier: str, packages_file: Path = paths.PACKAGES_FILE) -> int:
-    """Estimated total bytes downloaded for a first (online) build of this tier."""
-    shared = estimated_pkg_count(packages_file) * AVG_PKG_BYTES + CALAMARES_SRC_BYTES
-    extra = FIREFOX_SRC_BYTES if tier == "full" else LIBREWOLF_BIN_BYTES
-    return shared + extra
+    """Estimated total bytes downloaded for a first (online) build of this tier.
+
+    Both tiers download the same closure. `tier` is accepted so callers keep one
+    signature; extra/librewolf is inside the closure, not an extra tarball."""
+    return estimated_pkg_count(packages_file) * AVG_PKG_BYTES + CALAMARES_SRC_BYTES
 
 
 # --- network: the bandwidth probe (the ONLY networked function) -------------
@@ -320,8 +310,8 @@ def _print_compute(c: dict) -> None:
     print(f"    Compile time: roughly {_fmt_hours(c['low_hours'])} to "
           f"{_fmt_hours(c['high_hours'])}.")
     if c["ram_warning"]:
-        print(f"    [!] Under {MIN_RAM_GB_COMFORTABLE:.0f} GB RAM: the Firefox "
-              "compile may swap and run notably slower than the range above.")
+        print(f"    [!] Under {MIN_RAM_GB_COMFORTABLE:.0f} GB RAM: the compile "
+              "may swap and run notably slower than the range above.")
 
 
 def _print_network(n: dict) -> None:
@@ -349,9 +339,9 @@ def run(argv: list[str] | None = None) -> int:
     flag = ("--estimate-full-compile" if tier == "full" else "--estimate")
     if mode != "both":
         flag += "-only-" + mode
-    tier_desc = ("FULL from-source build (calamares + librewolf/Firefox)"
+    tier_desc = ("build (file_manager from source, librewolf from Arch extra)"
                  if tier == "full"
-                 else "DEFAULT build (calamares from source, librewolf repackaged)")
+                 else "build (file_manager from source, librewolf from Arch extra)")
     print(f"[*] {flag}: estimating a {tier_desc}. Nothing is built or downloaded.")
 
     compute = estimate_compute(tier) if do_compute else None
@@ -373,7 +363,6 @@ def run(argv: list[str] | None = None) -> int:
             print(f"    TOTAL (download + compile): roughly {_fmt_hours(tlow)} "
                   f"to {_fmt_hours(thigh)}.")
 
-    if tier == "default":
-        print("    (The default `compile.sh` grabs verified binaries and finishes "
-              "in minutes of compute, not hours.)")
+    print("    (LibreWolf is the Arch extra package. Compile time is file_manager, "
+          "minutes, not a Firefox build.)")
     return 0

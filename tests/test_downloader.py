@@ -93,16 +93,17 @@ def test_manifest_packages_matches_oracle_tokenizer():
 
 
 def test_downloadable_packages_excludes_own_built_packages():
-    # calamares/librewolf are compiled by the makepkg stage and exist on no mirror,
-    # so they must be dropped from the set handed to `pacman -Sw` (and from the set
-    # the offline repo is required to cover).
+    # file_manager is compiled by makepkg and exists on no mirror, so it is
+    # dropped from the set handed to `pacman -Sw`. librewolf is extra/ and MUST
+    # stay in that set -- excluding it is what sent the build to Codeberg.
     from makepkg import produced_names
     own = set(produced_names(full_compile=False))
     dl = set(downloader.downloadable_packages(full_compile=False))
-    assert own, "expected at least one own-built package"
+    assert own == {"file_manager"}
     assert own.isdisjoint(dl), f"own packages leaked into the download set: {own & dl}"
-    # everything else in the manifest is still there.
     manifest = set(downloader.manifest_packages())
+    assert "librewolf" in manifest
+    assert "librewolf" in dl
     assert dl == manifest - own
 
 

@@ -1,17 +1,15 @@
 """makepkg -- the own-package build stage.
 
-The heavy lifting (makepkg, sudo, gpg) is io-heavy and not unit-tested here. The
+The heavy lifting (makepkg, sudo) is io-heavy and not unit-tested here. The
 one pure, load-bearing branch is produced_names(): it decides which packages are
-EXCLUDED from the Arch `pacman -Sw` download. Get it wrong and the build tries to
-download a package that is on no mirror (Arch dropped calamares from extra/, so a
-missing exclusion makes `pacman -Sw calamares` fail with "target not found" and
-aborts the whole download). Both tiers now build calamares + librewolf.
+EXCLUDED from the Arch `pacman -Sw` download. file_manager is excluded (we build
+it). librewolf is NOT excluded: it is extra/librewolf and pacman must download it.
 _repo_has_all is pure given a dir.
 
 The OFFLINE-RERUN branch is also covered here (with the real makepkg monkeypatched
-away): the DEFAULT tier must SKIP makepkg when the cached packages are present,
-while a --full-compile rerun must RE-COMPILE from the cached source tree WITHOUT
-wiping it and WITHOUT any network. _scratch_has_sources is pure given a dir.
+away): both tiers SKIP makepkg when the cached file_manager package matches the
+current recipe. --full-compile does not recompile LibreWolf from a cached Firefox
+tree.
 
 _harden_dlagents is the other pure, load-bearing piece: a real build aborted on a
 transient `curl: (92) HTTP/2 stream reset (0x8 CANCEL)` fetching the calamares
@@ -30,7 +28,6 @@ from pathlib import Path
 import pytest
 
 import makepkg
-import pkgbuild as pkgbuild_cfg
 
 
 # A faithful slice of Arch's stock /etc/makepkg.conf DLAGENTS block: the local
@@ -55,14 +52,15 @@ def _agent_line(conf: str, proto: str) -> str:
     return next(l for l in conf.splitlines() if f"{proto}::" in l)
 
 
-def test_produced_names_default_tier_builds_librewolf_and_file_manager():
-    # librewolf and file_manager are Azzio's own packages. Both are produced by
-    # makepkg in every tier; --full-compile only changes the librewolf recipe.
-    assert makepkg.produced_names(full_compile=False) == ("librewolf", "file_manager")
+def test_produced_names_default_tier_builds_only_file_manager():
+    # file_manager is the only package makepkg builds. librewolf is extra/ and
+    # must stay out of this set so pacman -Sw downloads it.
+    assert makepkg.produced_names(full_compile=False) == ("file_manager",)
+    assert "librewolf" not in makepkg.produced_names(full_compile=False)
 
 
 def test_produced_names_is_tier_independent():
-    # --full-compile only changes the RECIPE, not the set of names built.
+    # --full-compile does not add a LibreWolf recipe.
     assert makepkg.produced_names(full_compile=True) == makepkg.produced_names(full_compile=False)
 
 
@@ -374,9 +372,9 @@ def test_current_fingerprints_fold_in_source_tree(tmp_path, monkeypatch):
     assert before != after
 
 
-def test_current_fingerprints_unaffected_for_treeless_recipe(tmp_path, monkeypatch):
-    # A recipe with NO source tree (librewolf) must be identical whether or not the
-    # source-tree map is consulted -- the tree hash only applies where a tree exists.
+def test_current_fingerprints_text_only_when_no_source_trees(tmp_path, monkeypatch):
+    # With no vendored tree declared, each recipe's fingerprint is just its text
+    # files. librewolf is not a recipe, so it has no fingerprint to go stale.
     monkeypatch.setattr(
         makepkg.pkgbuild_cfg, "recipe_source_trees", lambda: {}
     )
@@ -385,7 +383,9 @@ def test_current_fingerprints_unaffected_for_treeless_recipe(tmp_path, monkeypat
         dirname: makepkg._recipe_fingerprint(files)
         for dirname, files in makepkg.pkgbuild_cfg.recipe_dirs(False)
     }
-    assert fps["librewolf"] == text_only["librewolf"]
+    assert "librewolf" not in fps
+    assert fps == text_only
+    assert "file_manager" in fps
 
 
 def test_fingerprint_sidecar_round_trips(tmp_path):
@@ -431,7 +431,7 @@ def test_repo_is_current_false_when_one_fingerprint_stale(tmp_path):
     for name, fp in fps.items():
         (tmp_path / f"{name}-1-1-x86_64.pkg.tar.zst").write_text("")
         makepkg._write_recipe_fingerprint(tmp_path, name, fp)
-    makepkg._write_recipe_fingerprint(tmp_path, "librewolf", "changed")
+    makepkg._write_recipe_fingerprint(tmp_path, "file_manager", "changed")
     assert makepkg._repo_is_current(tmp_path, full_compile=False, fp_dir=tmp_path) is False
 
 
@@ -486,35 +486,7 @@ def test_sanitize_build_path_noop_without_home():
     assert makepkg._sanitize_build_path(p, "") == p
 
 
-# --- _scratch_has_sources: the "can an offline recompile succeed?" check -----
-def _populate_scratch(scratch, *, with_build_content):
-    """Create the expected recipe dirs under scratch, each with a PKGBUILD and a
-    .build dir. with_build_content controls whether .build has any files (the real
-    "sources were fetched" signal)."""
-    for dirname, _files in pkgbuild_cfg.recipe_dirs(full_compile=True):
-        d = scratch / dirname
-        (d / ".build").mkdir(parents=True)
-        (d / "PKGBUILD").write_text("x")
-        if with_build_content:
-            (d / ".build" / "tree").write_text("x")
-
-
-def test_scratch_has_sources_true(tmp_path):
-    _populate_scratch(tmp_path, with_build_content=True)
-    assert makepkg._scratch_has_sources(tmp_path, full_compile=True) is True
-
-
-def test_scratch_has_sources_false_empty_build(tmp_path):
-    # PKGBUILD present but .build empty -> no fetched source -> False.
-    _populate_scratch(tmp_path, with_build_content=False)
-    assert makepkg._scratch_has_sources(tmp_path, full_compile=True) is False
-
-
-def test_scratch_has_sources_false_missing_pkgbuild(tmp_path):
-    assert makepkg._scratch_has_sources(tmp_path, full_compile=True) is False
-
-
-# --- build_own_packages offline branch, per tier ----------------------------
+# --- build_own_packages offline branch --------------------------------------
 def _stage_current_own_packages(pkg_repo, full_compile=False):
     """Populate pkg_repo with a package file AND a matching current-recipe fingerprint
     sidecar for every own package -- i.e. a cache that is genuinely up to date, which
@@ -568,63 +540,43 @@ def test_offline_default_changed_recipe_raises(monkeypatch, tmp_path):
     monkeypatch.setattr(makepkg.paths, "PKG_FINGERPRINTS", tmp_path)
     monkeypatch.setattr(makepkg.paths, "is_root", lambda: False)
     _stage_current_own_packages(tmp_path)
-    # Break just librewolf's fingerprint to simulate its recipe changing.
-    makepkg._write_recipe_fingerprint(tmp_path, "librewolf", "stale_recipe_hash")
+    # Break file_manager's fingerprint to simulate its recipe changing.
+    makepkg._write_recipe_fingerprint(tmp_path, "file_manager", "stale_recipe_hash")
     monkeypatch.setattr(makepkg, "_makepkg_one",
                         lambda *a, **k: pytest.fail("must rebuild after a recipe change"))
     with pytest.raises(makepkg.MakepkgError):
         makepkg.build_own_packages(offline=True, full_compile=False, progress=lambda _p: None)
 
 
-def test_offline_full_missing_source_raises(monkeypatch, tmp_path):
-    # FULL tier offline but the cached source tree is gone -> fail loudly, never
-    # silently go online.
+def test_offline_full_missing_package_raises(monkeypatch, tmp_path):
+    # --full-compile offline with no current file_manager package fails loudly.
+    # It must not go looking for a cached Firefox/bsys6 tree.
     monkeypatch.setattr(makepkg.paths, "CACHEDIR", tmp_path)
     monkeypatch.setattr(makepkg.paths, "PKG_REPO", tmp_path / "repo")
+    monkeypatch.setattr(makepkg.paths, "PKG_FINGERPRINTS", tmp_path / "fps")
     monkeypatch.setattr(makepkg.paths, "is_root", lambda: False)
     monkeypatch.setattr(makepkg, "_makepkg_one",
-                        lambda *a, **k: pytest.fail("must not build when source missing"))
+                        lambda *a, **k: pytest.fail("must not build when the package is absent"))
     with pytest.raises(makepkg.MakepkgError):
         makepkg.build_own_packages(offline=True, full_compile=True, progress=lambda _p: None)
 
 
-def test_offline_full_recompiles_and_preserves_scratch(monkeypatch, tmp_path):
-    # FULL tier offline with a populated scratch -> RE-COMPILE (offline=True on every
-    # makepkg call) AND leave the fetched source tree intact (the offline path must
-    # never wipe the scratch, or the next rerun loses the Firefox source).
-    scratch = tmp_path / "makepkg"
+def test_offline_full_skips_when_file_manager_current(monkeypatch, tmp_path):
+    # --full-compile does not recompile LibreWolf. A current file_manager package
+    # is reused, and no Firefox scratch tree is required.
     repo = tmp_path / "repo"
-    fps = tmp_path / "fps"
-    repo.mkdir(parents=True)
+    repo.mkdir()
     monkeypatch.setattr(makepkg.paths, "CACHEDIR", tmp_path)
     monkeypatch.setattr(makepkg.paths, "PKG_REPO", repo)
-    monkeypatch.setattr(makepkg.paths, "PKG_FINGERPRINTS", fps)
+    monkeypatch.setattr(makepkg.paths, "PKG_FINGERPRINTS", repo)
     monkeypatch.setattr(makepkg.paths, "is_root", lambda: False)
-    monkeypatch.setattr(makepkg, "_ensure_builder_user", lambda: "me")
+    _stage_current_own_packages(repo, full_compile=True)
 
-    for dirname, _files in pkgbuild_cfg.recipe_dirs(full_compile=True):
-        d = scratch / dirname
-        (d / ".build").mkdir(parents=True)
-        (d / "PKGBUILD").write_text("x")
-        (d / ".build" / "sentinel").write_text("keep")
-
-    calls = []
-
-    def fake_one(builder, d, offline=False):
-        calls.append((d.name, offline))
-        (d / f"{d.name}-1-1-x86_64.pkg.tar.zst").write_text("")
-    monkeypatch.setattr(makepkg, "_makepkg_one", fake_one)
+    def must_not_build(*a, **k):
+        raise AssertionError("full offline rerun must not compile LibreWolf or file_manager")
+    monkeypatch.setattr(makepkg, "_makepkg_one", must_not_build)
 
     makepkg.build_own_packages(offline=True, full_compile=True, progress=lambda _p: None)
-
-    assert calls, "offline full recompile did not invoke makepkg"
-    assert all(off is True for _name, off in calls), "recompile must pass offline=True"
-    # scratch (and its fetched source tree) must survive the recompile.
-    assert (scratch / "librewolf" / ".build" / "sentinel").exists()
-    # A recompile RE-STAMPS the recipe fingerprints (in the dedicated dir, full tier)
-    # so the next run can detect a recipe change. librewolf is one of the own packages.
-    assert makepkg._read_recipe_fingerprint(fps, "librewolf") == \
-        makepkg._current_recipe_fingerprints(full_compile=True)["librewolf"]
 
 
 # --- _harden_dlagents: retry/stall-recovery flags on network curl agents -----

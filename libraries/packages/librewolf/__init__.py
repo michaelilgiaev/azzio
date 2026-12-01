@@ -1,8 +1,8 @@
 """LibreWolf browser package -- Azzio browser policy overrides (+ the timedate home page).
 
-LibreWolf is an UPSTREAM privacy-hardened Firefox fork we ship (built by the
-recipe in the flat pkgbuild.py module). We do not fork it; we only OVERRIDE a handful of
-its defaults to fit Azzio. That override policy lives HERE (the librewolf package under
+LibreWolf is Arch extra/librewolf. pacman installs that package; we do not rebuild
+it and we do not download a Codeberg tarball. We only OVERRIDE a handful of its
+defaults to fit Azzio. That override policy lives HERE (the librewolf package under
 packages/, like the openbox/fastfetch/kitty packages beside it) so it is the single source
 of truth for both the CONTENT and its DELIVERY location. The Azzio timedate site LibreWolf
 lands on (startup + Home) is folded in as sibling submodules (timedate/app/page/assets) so

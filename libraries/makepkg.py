@@ -1,29 +1,24 @@
-"""Build Azzio's OWN packages (calamares, librewolf) with makepkg and drop the
-resulting *.pkg.tar.zst into the offline repo the rest of the build already uses.
+"""Build Azzio's OWN packages with makepkg and drop the resulting *.pkg.tar.zst
+into the offline repo the rest of the build already uses.
 
 Everything not in the official Arch repos is built from recipes WE author in
-pkgbuild -- never the AUR, never an AUR helper. This module is the
-runner: it emits those recipes into a scratch dir, ensures the host has the
-makedepends, runs `makepkg` as an UNPRIVILEGED user (makepkg refuses root), and
-copies the built packages into cache/pkgs/repo/ so the normal index-reconcile
-step (packages._reconcile_index) folds them into pacstrap-azzio-repo.db next to
-the Arch packages. `calamares`/`librewolf` in packages.x86_64 then resolve from
-the local repo like anything else.
+pkgbuild -- never the AUR, never an AUR helper. This module is the runner: it
+emits those recipes into a scratch dir, ensures the host has the makedepends,
+runs `makepkg` as an UNPRIVILEGED user (makepkg refuses root), and copies the
+built packages into cache/pkgs/repo/ so the normal index-reconcile step folds
+them into pacstrap-azzio-repo.db next to the Arch packages.
 
-Tiers: BOTH calamares and librewolf are built here in every tier -- neither is
-in an official Arch repo (librewolf never was; calamares was dropped from extra/
-and is now AUR-only). --full-compile only changes the RECIPE, not the set:
-  * librewolf -> default = repackage the verified upstream binary tarball;
-                 full = build from Firefox source.
-  * calamares -> always compiled from the pinned-sha256 source tarball (there is
-                 no Arch binary to install anymore).
-pkgbuild.recipe_dirs(full_compile) picks the recipe set; produced_names()
-below returns the (now tier-independent) set of names built HERE.
+LibreWolf is NOT built here. Arch ships it in extra/, and the download step
+fetches that package with the rest of the manifest. `--full-compile` does not
+change the set and does not compile Firefox.
 
-Offline policy: makepkg needs to FETCH sources (the calamares/firefox/librewolf
-tarballs + git). When the build is fully offline (BUILD_OFFLINE) we SKIP the
-makepkg stage if the packages are already present in the repo, and fail loudly
-if they are not -- exactly like the rest of the cache-first design.
+The package built here is file_manager (vendored source). pkgbuild.recipe_dirs
+picks the recipe; produced_names() below returns the names built HERE.
+
+Offline policy: when the build is fully offline (BUILD_OFFLINE) we SKIP the
+makepkg stage if file_manager is already present and was built from the current
+recipe, and fail loudly if it is not -- exactly like the rest of the
+cache-first design. The source is vendored in the repo, not downloaded.
 """
 
 from __future__ import annotations
@@ -50,31 +45,26 @@ ProgressCb = Callable[[int], None]
 # just use the current user.
 BUILDER_USER = "azziobuilder"
 
-# Package NAMES built by this stage. BOTH are built in EVERY tier because neither
-# is in an official Arch repo: librewolf never was; calamares USED to live in
-# extra/ but Arch dropped it (it is now AUR-only), so the default tier can no
-# longer `pacman -S calamares` and must build it from our own recipe like the
-# full tier already did. The only thing --full-compile still changes is HOW each
-# is built (see produced_names / recipe_dirs), not WHICH are built.
-# This set is used to (a) exclude own packages from the Arch `pacman -Sw` download
-# and (b) know which built packages to re-add/refresh in the offline repo + cache.
+# Package NAMES built by this stage. Used to (a) exclude own packages from the
+# Arch `pacman -Sw` download and (b) know which built packages to re-add/refresh
+# in the offline repo + cache.
 #
 # `file_manager` is Azzio's OWN file manager (pkgbuild.pkgbuild_file_manager), built from the
-# vendored source. It is NOT an Arch package -- it REPLACES stock `thunar`: pkgname=file_manager
-# with provides/conflicts/replaces=('thunar'). The manifest lists `file_manager` (not `thunar`),
-# and this name is what the staleness gate globs for (file_manager-*.pkg.tar.zst) and what
-# _emit_recipes builds. Listed here so the offline-repo bookkeeping re-adds/refreshes it; there is
-# no Arch `thunar` fetch to exclude anymore because the manifest no longer names `thunar` (the two
-# consumers that depend on `thunar` -- thunar-volman/thunar-archive-plugin -- are satisfied by our
-# provide, and conflicts/replaces keep stock thunar out).
-PRODUCED = ("librewolf", "file_manager")
+# vendored source. It is NOT an Arch package. The manifest lists `file_manager`, and this name
+# is what the staleness gate globs for (file_manager-*.pkg.tar.zst) and what _emit_recipes builds.
+#
+# `librewolf` is NOT in this set. Arch ships it in extra/, so pacman downloads it with the rest
+# of the manifest. Building it here used to fetch a Codeberg tarball (or clone bsys6); that
+# download 404s, and the Arch package replaces it.
+PRODUCED = ("file_manager",)
 
 
 def produced_names(full_compile: bool) -> tuple[str, ...]:
-    """Names of packages the makepkg stage produces. Tier-independent now:
-    calamares + librewolf are ALWAYS built here (both are AUR-only / in no Arch
-    repo). --full-compile only changes the RECIPE used (source vs repackage),
-    handled by recipe_dirs, not the set of names."""
+    """Names of packages the makepkg stage produces. Tier-independent: only
+    file_manager. LibreWolf is extra/librewolf, downloaded by pacman, in both
+    tiers. `full_compile` is accepted so callers keep one signature; it does
+    not change the set."""
+    del full_compile
     return PRODUCED
 
 
@@ -83,8 +73,8 @@ class MakepkgError(RuntimeError):
 
 
 # --- compile parallelism cap ------------------------------------------------
-# Every compiler this stage drives (calamares' cmake, LibreWolf/Firefox's bsys6
-# make, and any raw `make` in a recipe) auto-detects the core count and, left
+# Every compiler this stage drives (file_manager's make, and any raw `make` in a
+# recipe) auto-detects the core count and, left
 # alone, spawns ONE job per logical CPU. On a 24-thread host that pins all 24
 # cores at 100% for the whole (multi-minute-to-multi-hour) compile and makes the
 # machine unusable. Nothing upstream pins a job count: the archlinux:latest
@@ -423,97 +413,45 @@ def _install_host_build_deps(sudo: list[str], deps: list[str], offline: bool) ->
         print("    [!] Some build-host deps failed to install; continuing (makepkg will verify).")
 
 
-def _import_librewolf_key(builder: str, sudo: list[str], offline: bool) -> None:
-    """Import the LibreWolf release key into the BUILDER's gpg keyring so the
-    librewolf recipe's detached-signature check passes. Fails closed online: if
-    the key can't be fetched, the signature check would be skipped, so we abort."""
-    if offline:
-        return
-    key = pkgbuild_cfg.LIBREWOLF_PGP_KEY
-    print(f"    [+] Importing LibreWolf signing key {key[-8:]} from a keyserver...")
-    # Run gpg AS the builder (its keyring is what makepkg checks). Bounded per
-    # keyserver: gpg --recv-keys over hkps can hang for minutes on an unreachable
-    # or slow keyserver with ZERO output -- that was a prime cause of the stage
-    # sitting silent at "own packages". A timeout turns an unreachable keyserver
-    # into a fast failover to the next one instead of an invisible stall.
-    def as_builder(args: list[str]) -> int:
-        full = ["sudo", "-u", builder, *args] if paths.is_root() else args
-        try:
-            return subprocess.run(full, timeout=90).returncode
-        except subprocess.TimeoutExpired:
-            print(f"    [!] gpg timed out after 90s; trying the next keyserver.")
-            return 1
-
-    for ks in ("hkps://keyserver.ubuntu.com", "hkps://keys.openpgp.org"):
-        print(f"    [+]   contacting {ks} ...")
-        if as_builder(["gpg", "--keyserver", ks, "--recv-keys", key]) == 0:
-            print(f"    [+] Imported LibreWolf signing key {key[-8:]} from {ks}.")
-            return
-    raise MakepkgError(
-        f"Could not import the LibreWolf signing key {key} from any keyserver.\n"
-        "    The signature check would be bypassed, so the build fails closed.\n"
-        "    Check network/keyservers, or use --full-compile (source build, no tarball sig)."
-    )
-
-
 def build_own_packages(offline: bool, full_compile: bool, progress: ProgressCb,
                         phase: Callable[[str], None] = lambda _s: None) -> None:
     """Emit our recipes, build them with makepkg, and drop the packages into the
-    offline repo. Idempotent: an already-built package is not rebuilt."""
+    offline repo. Idempotent: an already-built package is not rebuilt.
+
+    Both tiers build the same set (file_manager). LibreWolf is extra/librewolf
+    and is downloaded by pacman, not built here, whether or not --full-compile
+    was passed.
+    """
     sudo = _sudo()
     pkg_repo = paths.PKG_REPO
     pkg_repo.mkdir(parents=True, exist_ok=True)
     names = produced_names(full_compile)
 
-    # calamares is compiled from source in BOTH tiers; the tier only changes how
-    # librewolf is produced (from-source vs repackage the verified upstream tarball).
-    tier = ("full-compile (calamares + librewolf from source)" if full_compile
-            else "default (calamares from source, librewolf repackaged)")
-    print(f"[*] Building Azzio's own packages -- tier: {tier}")
+    tier = "file_manager from vendored source; librewolf from Arch extra"
+    print(f"[*] Building Azzio's own packages -- {tier}")
     phase(f"own packages: {tier}")
     progress(20)
 
     if offline:
-        if not full_compile:
-            # DEFAULT tier, offline: the own packages are deterministic cached
-            # artifacts (calamares from a pinned source, librewolf repackaged from a
-            # verified tarball). Present AND built from the CURRENT recipe -> SKIP
-            # makepkg (the fast rerun the user wants). A recipe change (e.g. a new
-            # calamares patch) flips the fingerprint so this is False and we fall
-            # through to the loud error, which sends the next run online to rebuild --
-            # cache_is_complete() uses the same _repo_is_current check, so an offline
-            # run only ever reaches here when the recipe is unchanged; a changed recipe
-            # is demoted to online BEFORE this function is called offline.
-            if _repo_is_current(pkg_repo, full_compile):
-                print("    [+] Own packages already present in the offline repo -- skipping makepkg.")
-                progress(1000)
-                return
-            raise MakepkgError(
-                f"Offline build but the built package(s) {', '.join(names)} are absent or\n"
-                "    were built from an OLDER recipe (their recipe fingerprint no longer\n"
-                "    matches). Re-run online (FORCE_ONLINE=1) so makepkg rebuilds them from\n"
-                "    the current recipe, or wipe cache/ (or `git clean -Xdf`).\n"
-                "    (An incomplete/stale cache already forces an online run automatically;\n"
-                "    this fires only if an offline run is forced past that demotion.)"
-            )
-        # FULL tier, offline: the user asked for a from-source rerun to actually
-        # RE-COMPILE, not trust the cached package. Rebuild librewolf (and calamares)
-        # from the sources the prior ONLINE run fetched into the makepkg scratch --
-        # entirely offline. Do NOT skip, do NOT wipe the scratch (the fetched Firefox
-        # tree lives there), do NOT re-fetch (the recipe's `make fetch` is gated off
-        # by AZZIO_OFFLINE and makepkg is told --noextract so it reuses the tree).
-        scratch = paths.CACHEDIR / "makepkg"
-        if not _scratch_has_sources(scratch, full_compile=True):
-            raise MakepkgError(
-                "Offline --full-compile rerun but the cached makepkg source tree is\n"
-                f"    missing or empty under {scratch}. The prior online run's fetched\n"
-                "    Firefox/bsys6 sources are gone (e.g. cache/ was cleared). Re-run once\n"
-                "    online (FORCE_ONLINE=1) to refetch, or wipe cache/ to rebuild fresh."
-            )
-        print("    [+] --full-compile offline: recompiling from cached sources (no network).")
-        phase("own packages: offline recompile")
-        _offline_full_recompile(scratch, pkg_repo, progress, phase)
-        return
+        # Present AND built from the CURRENT recipe -> SKIP makepkg (the fast
+        # rerun). A recipe change flips the fingerprint so this is False and we
+        # fail loudly; cache_is_complete() uses the same check, so an offline
+        # run only reaches here when the recipe is unchanged. A changed recipe
+        # is demoted to online BEFORE this function is called offline.
+        # There is no from-source LibreWolf rerun: that path fetched Firefox
+        # from Codeberg. --full-compile does not change this.
+        if _repo_is_current(pkg_repo, full_compile):
+            print("    [+] Own packages already present in the offline repo -- skipping makepkg.")
+            progress(1000)
+            return
+        raise MakepkgError(
+            f"Offline build but the built package(s) {', '.join(names)} are absent or\n"
+            "    were built from an OLDER recipe (their recipe fingerprint no longer\n"
+            "    matches). Re-run online (FORCE_ONLINE=1) so makepkg rebuilds them from\n"
+            "    the current recipe, or wipe cache/ (or `git clean -Xdf`).\n"
+            "    (An incomplete/stale cache already forces an online run automatically;\n"
+            "    this fires only if an offline run is forced past that demotion.)"
+        )
 
     phase("own packages: preparing recipes")
     print("    [+] Preparing makepkg scratch tree and emitting recipes...")
@@ -532,10 +470,6 @@ def build_own_packages(offline: bool, full_compile: bool, progress: ProgressCb,
     deps = _collect_makedepends(dirs)
     phase("own packages: installing build deps")
     _install_host_build_deps(sudo, deps, offline)
-    progress(200)
-
-    phase("own packages: importing signing key")
-    _import_librewolf_key(builder, sudo, offline)
     progress(260)
 
     # The builder must own the scratch tree to write src//pkg/ during makepkg.
@@ -593,65 +527,15 @@ def _build_recipe_dirs(builder: str, dirs: list[Path], pkg_repo: Path,
     _run(_sudo() + ["chown", "-R", f"{own_uid}:{own_gid}", str(pkg_repo)], check=False)
 
 
-def _scratch_has_sources(scratch: Path, full_compile: bool) -> bool:
-    """True iff every recipe dir under scratch exists with a PKGBUILD AND a
-    NON-EMPTY .build tree. The .build tree (BUILDDIR in _makepkg_one) is where
-    makepkg extracts $srcdir and where the librewolf recipe's `make fetch` wrote
-    the Firefox source on the prior ONLINE run -- so its presence is the real
-    "sources are cached, an offline recompile can succeed" signal. SRCDEST (the
-    upstream-tarball cache) now lives OUTSIDE the scratch (paths.MAKEPKG_SRC_CACHE)
-    and holds only fetched source=() tarballs, so it is NOT what we check here.
-    Missing or empty -> False -> the offline-recompile caller fails loudly instead
-    of silently going online. Pure given the filesystem; unit-tested with tmp_path."""
-    for dirname, _files in pkgbuild_cfg.recipe_dirs(full_compile):
-        d = scratch / dirname
-        if not (d / "PKGBUILD").is_file():
-            return False
-        build_dir = d / ".build"
-        if not build_dir.is_dir() or not any(build_dir.iterdir()):
-            return False
-    return True
-
-
-def _offline_full_recompile(scratch: Path, pkg_repo: Path, progress: ProgressCb,
-                            phase: Callable[[str], None]) -> None:
-    """Rebuild each recipe from its already-populated scratch dir, entirely offline.
-    Unlike the online path it does NOT emit recipes, install host deps, import
-    signing keys, or wipe the scratch -- it reuses exactly what the prior online run
-    fetched. Only the per-dir makepkg/copy loop runs, with offline=True so makepkg
-    reuses the extracted tree (--noextract) and the recipe skips `make fetch`."""
-    pkg_repo.mkdir(parents=True, exist_ok=True)
-    dirs = [scratch / dirname for dirname, _files
-            in pkgbuild_cfg.recipe_dirs(full_compile=True)]
-    builder = _ensure_builder_user()
-    # The builder must own the scratch tree to write into it during makepkg.
-    if paths.is_root():
-        _run(["chown", "-R", f"{builder}:{builder}", str(scratch)], check=True)
-    progress(260)
-    # The offline recompile path is the --full-compile rerun, so the tier is full.
-    _build_recipe_dirs(builder, dirs, pkg_repo, progress, phase,
-                       offline=True, full_compile=True)
-    progress(1000)
-    print("[✓] Azzio's own packages recompiled offline and staged into the repo.")
-
-
 def _makepkg_one(builder: str, recipe_dir: Path, offline: bool = False) -> None:
-    """Run makepkg in recipe_dir as the unprivileged builder. -f force rebuild,
-    -c clean, --skippgpcheck NOT passed (sig checks must run for librewolf); -s
-    would auto-install deps via sudo which the builder lacks, so deps were
-    installed on the host already and we pass --nodeps=False by omitting -s and
-    relying on the host having them.
+    """Run makepkg in recipe_dir as the unprivileged builder. -f force rebuild.
+    -s would auto-install deps via sudo which the builder lacks, so deps were
+    installed on the host already and we omit -s, relying on the host having them.
 
-    offline: an offline --full-compile RERUN. Then makepkg MUST NOT re-fetch or
-    re-extract: --noextract makes it reuse the ALREADY-extracted $srcdir tree
-    (the bsys6 checkout plus the Firefox source `make fetch` pulled into it last
-    run) and just re-run build()+package(). Without --noextract, `makepkg -f`
-    would re-extract the source=() array -- re-checking-out librewolf-bsys6 and
-    DESTROYING that fetched Firefox tree -- and then build() (whose `make fetch`
-    is gated off by AZZIO_OFFLINE) would have no source. --nocheck skips the
-    (absent) check() phase. AZZIO_OFFLINE=1 is read by the recipe's build() to
-    skip `make fetch`. On the default/online path (offline=False) none of this
-    applies and the invocation is byte-identical to before."""
+    offline: reuse an already-extracted tree (--noextract) and skip check().
+    The online path (offline=False) is what build_own_packages uses. file_manager's
+    source is vendored, so that path does not download anything. LibreWolf is not
+    built here."""
     # --holdver: don't let makepkg bump pkgver from VCS. --noconfirm: unattended.
     cmd = ["makepkg", "-f", "--noconfirm", "--needed", "--noprogressbar"]
     if offline:

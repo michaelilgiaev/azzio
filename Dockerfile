@@ -32,9 +32,10 @@ FROM archlinux:latest
 #                    hands off to `python3 -m compiler` (see libraries/)
 # --noconfirm keeps the build non-interactive.
 # Extra tools beyond the original set, for the makepkg stage that builds Azzio's
-# OWN packages (calamares, librewolf) from our recipes in packages/pkgbuild:
+# OWN package (file_manager) from our recipe in packages/pkgbuild. LibreWolf is
+# extra/librewolf, installed by pacman; this image does not fetch it from Codeberg.
 #   fakeroot   -> makepkg's fakeroot packaging (part of base-devel, listed for clarity)
-#   gnupg      -> import + verify LibreWolf's release signing key for the .sig check
+#   gnupg      -> pacman's package-signature trust database (initialized below)
 # The heavy makedepends (cmake, qt6-*, kpmcore, rust, clang, ...) are installed at
 # build time by makepkg._install_host_build_deps, not baked in here, so the
 # image stays small and the dep set tracks the recipes.

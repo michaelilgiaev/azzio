@@ -43,10 +43,10 @@
 #                            whole run to Shared/install.log in the host<->guest shared
 #                            folder (beside INSTALL_DONE) for the HOST to read. Boolean;
 #                            a hard error without --instant.
-#   --full-compile           build Azzio's own packages ENTIRELY from source
-#                            (incl. a multi-hour LibreWolf/Firefox compile) instead
-#                            of the default, which repackages LibreWolf's verified
-#                            upstream binary tarball (sha256 + PGP checked).
+#   --full-compile           accepted, but it does not build LibreWolf. The browser
+#                            is Arch extra/librewolf (`pacman`), in every tier. The
+#                            flag used to compile Firefox from a Codeberg checkout
+#                            or repackage a Codeberg tarball; both of those are gone.
 #   --use-each-cpu           use EVERY logical CPU for the compile (one job per core).
 #                            By default the compile is HARDCODED to 75% of the cores so
 #                            the desktop stays usable; this flag lifts that cap for a

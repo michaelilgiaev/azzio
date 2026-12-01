@@ -79,9 +79,7 @@ _EMITTERS = [
     ("pacman.build_profile_conf", pacman.build_profile_conf),
     ("pacman.installer_base_conf", pacman.installer_base_conf),
     ("pacman.installer_pacstrap_conf", pacman.installer_pacstrap_conf),
-    ("pkgbuild.librewolf_desktop", pkgbuild.librewolf_desktop),
-    ("pkgbuild.pkgbuild_librewolf", pkgbuild.pkgbuild_librewolf),
-    ("pkgbuild.pkgbuild_librewolf_src", pkgbuild.pkgbuild_librewolf_src),
+    ("pkgbuild.pkgbuild_file_manager", pkgbuild.pkgbuild_file_manager),
     # The LibreWolf AutoConfig override, now delivered as a home file at the profile
     # path (not packaged under /opt) -- exercise its emit_plan builder too.
     *[(f"librewolf:{e['dest']}", e["builder"]) for e in librewolf.emit_plan()],
@@ -109,16 +107,16 @@ def test_emitter_family_covers_all_config_modules():
     # Sanity check that the parametrized family did not silently shrink.
     # 21 OpenBox desktop builders (20 PLAN entries, including the live kitty
     # launcher, plus the appended bash_profile) + 6 installer + locale + profile
-    # + 4 pacman + 3 pkgbuild (librewolf.desktop + the two librewolf PKGBUILD
-    # tiers) + 1 librewolf emit_plan builder + 5 timedate emit_plan builders
+    # + 4 pacman + 1 pkgbuild (file_manager; librewolf is extra/, not a recipe)
+    # + 1 librewolf emit_plan builder + 5 timedate emit_plan builders
     # + 15 passwords emit_plan builders.
-    assert len(_EMITTERS) == 21 + 6 + 1 + 1 + 4 + 3 + 1 + 5 + 15
+    assert len(_EMITTERS) == 21 + 6 + 1 + 1 + 4 + 1 + 1 + 5 + 15
 
 
 def test_recipe_dir_contents_are_nonempty_str_both_tiers():
     # recipe_dirs(full_compile) returns [(dirname, {filename: content})]; every
-    # emitted file (PKGBUILD, .desktop, overrides) must be real content or
-    # makepkg builds an empty package.
+    # emitted file (the file_manager PKGBUILD) must be real content or makepkg
+    # builds an empty package. librewolf is not a recipe.
     for full in (False, True):
         for name, files in pkgbuild.recipe_dirs(full):
             assert files, f"recipe dir {name!r} (full={full}) has no files"

@@ -172,10 +172,10 @@ ASSUME_INSTALLED = ()
 
 def downloadable_packages(full_compile: bool = False) -> list[str]:
     """manifest_packages() minus the packages the makepkg stage builds ITSELF
-    (calamares, librewolf, file_manager). Those exist on no Arch mirror, so `pacman -Sw` would
-    abort on them, and they are never expected in the DOWNLOADED set -- they are
-    folded into the offline repo by the makepkg stage instead. This is the exact set
-    `-Sw` is given AND the exact set the offline repo must cover to be complete."""
+    (file_manager). Those exist on no Arch mirror, so `pacman -Sw` would abort
+    on them. LibreWolf is Arch extra/librewolf and stays IN this set: pacman
+    downloads it with the rest of the manifest. This is the exact set `-Sw` is
+    given AND the exact set the offline repo must cover to be complete."""
     from makepkg import produced_names
     own = set(produced_names(full_compile))
     return [p for p in manifest_packages() if p not in own]
@@ -252,12 +252,9 @@ def build_cache(workdir: Path, cachedir: Path, offline: bool, progress: Progress
     offline      : BUILD_OFFLINE -- skip all network when the cache is complete
     progress     : called with a permille (0..1000) as milestones are reached
     phase        : called with a short sub-phase label to narrate the bar (optional)
-    full_compile : the build tier. It NO LONGER changes which packages the
-                   makepkg stage produces -- calamares AND librewolf are built
-                   here in every tier (neither is in an Arch repo), so both are
-                   always EXCLUDED from the Arch `pacman -Sw` download (they exist
-                   on no mirror). The flag only changes librewolf's recipe.
-                   See makepkg.produced_names().
+    full_compile : the build tier. It does not change the download set.
+                   file_manager is built by makepkg and excluded here. librewolf
+                   is Arch extra and IS downloaded. See makepkg.produced_names().
     """
     sudo = _sudo()
     pkg_repo = cachedir / "pkgs" / "repo"
@@ -448,10 +445,8 @@ def _sync_and_download(sudo, dlconf, gpgdir, pkg_db, pkg_repo, progress, phase=l
 
     print("[*] Preparing package list...")
     # The manifest minus our own built packages -- see downloadable_packages().
-    # (calamares was in extra/ once, but Arch dropped it; librewolf lives on no
-    # mirror either -- both are compiled by the makepkg stage right after this
-    # download and folded into the same offline repo, so `pacman -Sw` must NOT be
-    # asked for them or it aborts the whole download with "target not found".)
+    # file_manager is built by makepkg after this download, so `pacman -Sw` must
+    # NOT be asked for it. librewolf IS asked for: it is extra/librewolf.
     # Sharing this with compiler.cache_is_complete() keeps the download set and the
     # offline-completeness check from ever drifting apart.
     pkgs = downloadable_packages(full_compile)
@@ -519,8 +514,8 @@ def _readd_own_packages(pkg_repo: Path, full_compile: bool = False) -> None:
     SHA256/CSIZE match the file currently on disk.
 
     _reconcile_index keys its delta by name-ver-rel and SKIPS a package whose key
-    is already indexed. A makepkg-built package (calamares and librewolf, both
-    tiers) keeps its version across rebuilds, but makepkg is not reproducible
+    is already indexed. A makepkg-built package (file_manager) keeps its version
+    across rebuilds, but makepkg is not reproducible
     bit-for-bit, so the rebuilt file's checksum changes while its key does not --
     the delta skips it and the DB keeps a stale checksum. pacstrap then rejects
     the current file as corrupted. repo-add (WITHOUT -n) overwrites an existing
